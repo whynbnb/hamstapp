@@ -128,6 +128,9 @@ into a fast, fully customisable launcher. Everything is stored locally: no accou
   On startup and resume, the list refreshes if Android reports an install, update or removal.
 - **Organize in bulk:** long-press in the app list, search results, or a category, then add the
   selection to a category or backup list, favorite it, or hide it. Changes can be undone.
+- **Reinstall from a backup list:** open a missing item to find cached APK versions by package
+  name and compare signing certificates with snapshots before opening the system installer.
+  You can also look the app up on Google Play or copy its package name.
 - **Quick search**: the field at the top of the app list (hinted *Quick search*) filters as you
   type — **name, package, pinyin initials, full pinyin** or a fuzzy subsequence. The × in the field
   clears just the search text, **Advanced** beside it opens the full page, and a long press on the

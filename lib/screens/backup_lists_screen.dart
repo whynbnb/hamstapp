@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/app_info.dart';
 import '../models/backup_list.dart';
+import '../services/native_apps.dart';
+import '../services/remote_client.dart';
 import '../state/app_state.dart';
 import '../utils/format.dart';
+import '../utils/install_helper.dart';
 import '../utils/search.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_tile.dart';
@@ -317,14 +321,15 @@ class BackupListDetailScreen extends StatelessWidget {
                                 'pkg': p,
                               })
                             : s.t(
-                                '{pkg}\n该应用当前不在设备上，点击记录卸载原因',
+                                '{pkg}\n点击查找可用的安装包',
                                 {'pkg': p},
                               )),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
                 isThreeLine: true,
-                onTap: () => showUninstallReasonDialog(
+                 onTap: () => _findInstaller(context, state, p),
+                 onLongPress: () => showUninstallReasonDialog(
                   context,
                   state,
                   p,
@@ -342,6 +347,125 @@ class BackupListDetailScreen extends StatelessWidget {
       ),
     );
   }
+
+  Future<void> _findInstaller(BuildContext context, AppState state, String pkg) async {
+    final s = context.strings;
+    final expectedSigners = {
+      for (final snapshot in state.snapshots)
+        for (final entry in snapshot.entries)
+          if (entry.packageName == pkg && entry.signature.isNotEmpty)
+            entry.signature.toLowerCase().replaceAll(':', ''),
+    };
+    late final cached = RemoteClient.cacheIndexAll().then((entries) => entries
+        .where((e) => e['packageName'] == pkg && (e['localPath'] as String? ?? '').isNotEmpty)
+        .toList()..sort((a, b) => ((b['versionCode'] as num?)?.toInt() ?? 0)
+            .compareTo((a['versionCode'] as num?)?.toInt() ?? 0)));
+    final path = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.t('重新安装应用')),
+        content: SizedBox(
+          width: 420,
+          child: FutureBuilder<List<Map<String, dynamic>>>(
+            future: cached,
+            builder: (ctx, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const LinearProgressIndicator();
+              }
+              if (snap.hasError) return Text(s.t('无法读取 APK 缓存'));
+              final entries = snap.data ?? const [];
+              if (entries.isEmpty) return Text(s.t('没有找到这个应用的缓存安装包'));
+              return ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 320),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: entries.length,
+                  itemBuilder: (ctx, i) {
+                    final item = entries[i];
+                    return ListTile(
+                      title: Text('${item['versionName'] ?? ''} (${item['versionCode'] ?? 0})'),
+                      subtitle: Text('${item['name'] ?? pkg} · ${Fmt.size((item['size'] as num?)?.toInt() ?? 0)}'),
+                      onTap: () => Navigator.pop(ctx, item['localPath']),
+                    );
+                  },
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Clipboard.setData(ClipboardData(text: pkg)),
+            child: Text(s.t('复制包名')),
+          ),
+          TextButton(
+            onPressed: () async {
+              final url = 'https://play.google.com/store/apps/details?id=${Uri.encodeQueryComponent(pkg)}';
+              if (!await NativeApps.openUrl(url) && context.mounted) {
+                _restoreMessage(context, s.t('无法打开应用商店'));
+              }
+            },
+            child: Text(s.t('在 Google Play 查找')),
+          ),
+        ],
+      ),
+    );
+    if (path == null || !context.mounted) return;
+
+    // Confirm the actual file's identity; the cache index alone can be stale.
+    late final analysis = NativeApps.analyzeApk(path);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => FutureBuilder(
+        future: analysis,
+        builder: (ctx, snap) {
+          final apk = snap.data;
+          if (apk == null) {
+            return AlertDialog(
+              content: snap.hasError
+                  ? Text(s.t('无法读取所选安装包'))
+                  : const LinearProgressIndicator(),
+            );
+          }
+          final samePackage = apk.packageName == pkg;
+          final signers = apk.signers.map((a) => a.sha256.toLowerCase().replaceAll(':', '')).toSet();
+          final matches = signers.any(expectedSigners.contains);
+          return AlertDialog(
+            title: Text(apk.appName.isEmpty ? pkg : apk.appName),
+            content: Text([
+              '${apk.packageName}\n${apk.versionName} (${apk.versionCode})',
+              if (!samePackage) s.t('安装包的包名与清单不一致')
+              else if (expectedSigners.isEmpty) s.t('没有历史签名可比对，请确认安装包来源')
+              else if (matches) s.t('有签名证书与历史快照一致')
+              else s.t('未找到与历史快照一致的签名证书'),
+            ].join('\n\n')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.t('取消'))),
+              FilledButton(
+                onPressed: samePackage ? () => Navigator.pop(ctx, true) : null,
+                child: Text(s.t('安装')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    try {
+      final result = await installLocalApk(path);
+      if (!context.mounted) return;
+      _restoreMessage(context, s.t(switch (result) {
+        InstallOutcome.handedOff => '已交给系统安装器',
+        InstallOutcome.permissionNeeded => '请先允许「安装未知应用」，然后重试',
+        InstallOutcome.failed => '无法调起系统安装器',
+      }));
+    } catch (_) {
+      if (context.mounted) _restoreMessage(context, s.t('无法调起系统安装器'));
+    }
+  }
+
+  void _restoreMessage(BuildContext context, String message) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(message)));
 
   void _showAddSheet(BuildContext context, AppState state, BackupList list) {
     showModalBottomSheet(
