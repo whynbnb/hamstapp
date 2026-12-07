@@ -126,6 +126,9 @@ into a fast, fully customisable launcher. Everything is stored locally: no accou
 ### 📦 App manager
 - Scan installed apps (optionally including system apps); the list is cached for instant launch.
   On startup and resume, the list refreshes if Android reports an install, update or removal.
+- **App storage map:** switch the storage ranking to an area-proportional treemap. Tap a tile for
+  details, or temporarily hide the largest apps. Android 7 and devices without usage access can
+  still compare APK files, including installed splits.
 - Share a link or an APK with Hamstapp from Android to open the web entry editor or APK analyzer.
 - **Change timeline:** app details show installs, updates, removals, and permission or certificate
   changes observed by scans. Long-press an app in the uninstalled list to see its timeline.

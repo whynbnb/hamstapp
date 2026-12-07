@@ -568,7 +568,7 @@ class SettingsScreen extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.pie_chart_outline),
             title: Text(context.strings.t('应用占用')),
-            subtitle: Text(context.strings.t('哪些应用最占空间（安装包/数据/缓存）')),
+            subtitle: Text(context.strings.t('占用排行与体积地图（本体／数据／缓存）')),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.push(
               context,

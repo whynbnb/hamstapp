@@ -33,6 +33,14 @@ void main() {
         case 'usageAccess':
           return {'granted': permitted};
         case 'storageRanking':
+          if (call.arguments is Map && call.arguments['apkOnly'] == true) {
+            return {
+              'permission': true,
+              'entries': [
+                {'packageName': 'com.big', 'appName': 'APK only', 'apkBytes': 4096, 'totalBytes': 4096},
+              ],
+            };
+          }
           return {
             'permission': permitted,
             'entries': [
@@ -171,10 +179,30 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('需要「使用情况访问」'), findsOneWidget);
-    expect(find.text('去开启'), findsOneWidget);
-    // The list is not shown at all rather than full of zeroes.
+    expect(find.text('查看完整占用'), findsOneWidget);
+    expect(find.text('仅 APK 文件（含分包），不含应用数据和缓存'), findsOneWidget);
+    expect(find.text('APK only'), findsOneWidget);
     expect(find.text('Big'), findsNothing);
+  });
+
+  testWidgets('storage map opens a tile and can hide the biggest app', (tester) async {
+    await tester.pumpWidget(wrap(const StorageUsageScreen(), state()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('体积地图'));
+    await tester.pumpAndSettle();
+    expect(find.text('Big'), findsOneWidget);
+    await tester.tap(find.text('Big'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('本体 40.0 MB · 数据 200 MB · 缓存 10.0 MB'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('多隐藏 5 个'));
+    await tester.pumpAndSettle();
+    expect(find.text('Big'), findsNothing);
+    expect(find.text('Small'), findsOneWidget);
+    await tester.tap(find.text('重置'));
+    await tester.pumpAndSettle();
+    expect(find.text('Big'), findsOneWidget);
   });
 
   testWidgets('the audit groups apps by capability', (tester) async {
@@ -198,7 +226,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('存储占用'), findsOneWidget);
-    expect(find.text('安装包'), findsOneWidget);
+    expect(find.text('应用本体'), findsOneWidget);
     expect(find.text('40.0 MB'), findsOneWidget);
     expect(find.text('数据'), findsOneWidget);
     expect(find.text('200 MB'), findsOneWidget);

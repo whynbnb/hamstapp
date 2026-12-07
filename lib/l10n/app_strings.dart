@@ -1076,6 +1076,23 @@ const Map<String, String> _en = <String, String>{
 
   // ---- storage, permissions, signature, device status
   '应用占用': 'App storage',
+  '体积地图': 'Storage map',
+  '占用排行与体积地图（本体／数据／缓存）': 'Storage ranking and map (app, data, cache)',
+  '总占用': 'Total storage',
+  '仅 APK 文件': 'APK files only',
+  'APK 文件': 'APK files',
+  'APK 大小 {size}': 'APK size {size}',
+  '应用本体': 'App size',
+  '查看完整占用': 'View total storage',
+  '仅 APK 文件（含分包），不含应用数据和缓存': 'APK files only, including splits. App data and cache are excluded.',
+  '本体 {apk} · 数据 {data} · 缓存 {cache}': 'App {apk} · Data {data} · Cache {cache}',
+  '读取应用占用失败，请重新统计': 'Could not read app storage. Try refreshing.',
+  '另有 {n} 个应用未读到大小': 'Size unavailable for {n} other apps',
+  '其他 {n} 个应用': '{n} other apps',
+  '已隐藏最大的 {n} 个': 'Largest apps hidden: {n}',
+  '少隐藏 5 个': 'Hide 5 fewer apps',
+  '多隐藏 5 个': 'Hide 5 more apps',
+  '地图合计 {size}': 'Map total: {size}',
   '哪些应用最占空间（安装包/数据/缓存）':
       'Which apps take the most space (APK / data / cache)',
   '需要「使用情况访问」': '"Usage access" is required',

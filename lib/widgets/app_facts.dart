@@ -126,7 +126,7 @@ class _AppStorageCardState extends State<AppStorageCard>
               ] else ...[
                 _bar(info),
                 const SizedBox(height: 10),
-                _line(s, s.t('安装包'), info.apkBytes, scheme.primary),
+                _line(s, s.t('应用本体'), info.apkBytes, scheme.primary),
                 _line(s, s.t('数据'), info.dataBytes, scheme.tertiary),
                 _line(s, s.t('缓存'), info.cacheBytes, scheme.outline),
                 const Divider(height: 14),

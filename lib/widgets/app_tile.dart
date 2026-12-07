@@ -46,7 +46,7 @@ class AppListTile extends StatelessWidget {
       case AppSort.updateTime:
         return s.t('更新于 {ago}', {'ago': Fmt.relative(app.lastUpdateTime)});
       case AppSort.size:
-        return s.t('大小 {size}', {'size': Fmt.size(app.sizeBytes)});
+        return s.t('APK 大小 {size}', {'size': Fmt.size(app.sizeBytes)});
     }
   }
 

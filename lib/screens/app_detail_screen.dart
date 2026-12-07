@@ -1302,7 +1302,7 @@ class _InfoTable extends StatelessWidget {
     final rows = <(String, String)>[
       (s.t('安装时间'), Fmt.dateTime(app.firstInstallTime)),
       (s.t('更新时间'), Fmt.dateTime(app.lastUpdateTime)),
-      (s.t('大小'), Fmt.size(app.sizeBytes)),
+      (s.t('APK 文件'), Fmt.size(app.sizeBytes)),
       (s.t('版本号'), '${app.versionName} (${app.versionCode})'),
       ('targetSdk', '${app.targetSdk}'),
       ('minSdk', '${app.minSdk}'),

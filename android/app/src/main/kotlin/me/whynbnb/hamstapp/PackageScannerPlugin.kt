@@ -116,6 +116,7 @@ class PackageScannerPlugin(
         val firstInstallTime: Long,
         val lastUpdateTime: Long,
         val sourceDir: String?,
+        val splitSourceDirs: List<String>,
         val label: String,
         val size: Long,
     )
@@ -432,15 +433,18 @@ class PackageScannerPlugin(
                     mainHandler.post { result.success(info) }
                 }
             }
-            "storageRanking" -> executor.execute {
-                val ranking = runCatching { storageRanking() }.getOrElse {
-                    mapOf(
-                        "entries" to emptyList<Map<String, Any?>>(),
-                        "permission" to hasUsageAccess(),
-                        "error" to describe(it)
-                    )
+            "storageRanking" -> {
+                val apkOnly = call.argument<Boolean>("apkOnly") ?: false
+                executor.execute {
+                    val ranking = runCatching { storageRanking(apkOnly) }.getOrElse {
+                        mapOf(
+                            "entries" to emptyList<Map<String, Any?>>(),
+                            "permission" to hasUsageAccess(),
+                            "error" to describe(it)
+                        )
+                    }
+                    result.success(ranking)
                 }
-                mainHandler.post { result.success(ranking) }
             }
             "appPermissions" -> {
                 val pkg = call.argument<String>("packageName")
@@ -1189,15 +1193,17 @@ class PackageScannerPlugin(
             if (!includeSystem && isSystem) continue
 
             val sourceDir = app.sourceDir
+            val splits = app.splitSourceDirs?.asList().orEmpty()
             val cached = previous[info.packageName]?.takeIf {
                 it.firstInstallTime == info.firstInstallTime &&
-                    it.lastUpdateTime == info.lastUpdateTime && it.sourceDir == sourceDir
+                    it.lastUpdateTime == info.lastUpdateTime && it.sourceDir == sourceDir &&
+                    it.splitSourceDirs == splits
             }
             val label = cached?.label ?: runCatching { app.loadLabel(pm).toString() }.getOrNull()
-            val sizeBytes = cached?.size ?: sourceDir?.let { File(it).length() } ?: 0L
+            val sizeBytes = cached?.size ?: apkFileBytes(sourceDir, splits)
             if (label != null && (sourceDir == null || sizeBytes > 0)) {
                 resources[info.packageName] = ScanResources(
-                    info.firstInstallTime, info.lastUpdateTime, sourceDir, label, sizeBytes,
+                    info.firstInstallTime, info.lastUpdateTime, sourceDir, splits, label, sizeBytes,
                 )
             }
             val webSignal = webAppSignal(app, info.packageName, shells)
@@ -3120,14 +3126,33 @@ class PackageScannerPlugin(
             null
         }
 
-    /** Per-app storage of one package, or a reason why it cannot be read. */
-    private fun statsFor(packageName: String): StorageStats? = runCatching {
-        storageStats()?.queryStatsForPackage(
-            StorageManager.UUID_DEFAULT,
-            packageName,
+    private fun apkFileBytes(base: String?, splits: List<String>): Long {
+        if (base.isNullOrEmpty()) return 0L
+        var bytes = File(base).length()
+        if (bytes <= 0L) return 0L
+        for (path in splits) {
+            val size = File(path).length()
+            if (size <= 0L) return 0L // A partial set is not the size of the installed APKs.
+            bytes += size
+        }
+        return bytes
+    }
+
+    private fun statsFor(manager: StorageStatsManager, app: ApplicationInfo): StorageStats? = runCatching {
+        manager.queryStatsForPackage(
+            app.storageUuid ?: StorageManager.UUID_DEFAULT,
+            app.packageName,
             Process.myUserHandle()
         )
     }.getOrNull()
+
+    private fun storageBreakdown(appBytes: Long, dataBytes: Long, cacheBytes: Long): Map<String, Long> = mapOf(
+        "apkBytes" to appBytes,
+        // Android's dataBytes already includes cacheBytes. The UI shows each separately.
+        "dataBytes" to (dataBytes - cacheBytes).coerceAtLeast(0L),
+        "cacheBytes" to cacheBytes,
+        "totalBytes" to (appBytes + dataBytes.coerceAtLeast(cacheBytes)),
+    )
 
     private fun appStorage(packageName: String): Map<String, Any?> {
         if (Build.VERSION.SDK_INT < 26) {
@@ -3136,63 +3161,62 @@ class PackageScannerPlugin(
         if (!hasUsageAccess()) {
             return mapOf("ok" to false, "reason" to "permission")
         }
-        val stats = statsFor(packageName)
+        val manager = storageStats() ?: return mapOf("ok" to false, "reason" to "unavailable")
+        val app = packageInfo(packageName, 0)?.applicationInfo
             ?: return mapOf("ok" to false, "reason" to "unavailable")
-        val apk = stats.appBytes
-        val data = stats.dataBytes
-        val cache = stats.cacheBytes
-        return mapOf(
-            "ok" to true,
-            "apkBytes" to apk,
-            "dataBytes" to data,
-            "cacheBytes" to cache,
-            "totalBytes" to (apk + data + cache)
-        )
+        val stats = statsFor(manager, app)
+            ?: return mapOf("ok" to false, "reason" to "unavailable")
+        return mapOf("ok" to true) + storageBreakdown(stats.appBytes, stats.dataBytes, stats.cacheBytes)
     }
 
     /**
-     * Every visible app's storage, biggest first. Only meaningful with usage
-     * access; without it the list comes back empty and `permission` is false so
-     * the screen can ask for it instead of showing a blank list.
+     * Every visible app's storage, biggest first. APK-only figures are file
+     * sizes; full storage statistics need usage access.
      */
-    private fun storageRanking(): Map<String, Any?> {
-        if (Build.VERSION.SDK_INT < 26) {
+    private fun storageRanking(apkOnly: Boolean): Map<String, Any?> {
+        val supported = Build.VERSION.SDK_INT >= 26
+        if (!apkOnly && !supported) {
             return mapOf(
                 "entries" to emptyList<Map<String, Any?>>(),
                 "permission" to true,
                 "unsupported" to true
             )
         }
-        if (!hasUsageAccess()) {
+        if (!apkOnly && !hasUsageAccess()) {
             return mapOf(
                 "entries" to emptyList<Map<String, Any?>>(),
                 "permission" to false
             )
         }
+        val manager = if (apkOnly) null else storageStats()
         val pm = context.packageManager
         val entries = ArrayList<Map<String, Any?>>()
+        var unavailable = 0
         for (info in visibleAppInfos()) {
-            val stats = statsFor(info.packageName) ?: continue
-            val apk = stats.appBytes
-            val data = stats.dataBytes
-            val cache = stats.cacheBytes
-            val total = apk + data + cache
-            if (total <= 0) continue
+            val breakdown = if (apkOnly) {
+                val bytes = apkFileBytes(info.sourceDir, info.splitSourceDirs?.asList().orEmpty())
+                if (bytes > 0L) storageBreakdown(bytes, 0L, 0L) else null
+            } else {
+                manager?.let { statsFor(it, info) }?.let {
+                    storageBreakdown(it.appBytes, it.dataBytes, it.cacheBytes)
+                }
+            }
+            if (breakdown == null) {
+                unavailable++
+                continue
+            }
+            if (breakdown.getValue("totalBytes") <= 0) continue
             entries.add(
                 mapOf(
                     "packageName" to info.packageName,
                     "appName" to runCatching { info.loadLabel(pm).toString() }
                         .getOrDefault(info.packageName),
                     "isSystem" to ((info.flags and ApplicationInfo.FLAG_SYSTEM) != 0),
-                    "apkBytes" to apk,
-                    "dataBytes" to data,
-                    "cacheBytes" to cache,
-                    "totalBytes" to total
-                )
+                ) + breakdown
             )
         }
         entries.sortByDescending { (it["totalBytes"] as? Long) ?: 0L }
-        return mapOf("entries" to entries, "permission" to true)
+        return mapOf("entries" to entries, "permission" to true, "unavailable" to unavailable)
     }
 
     /** Requested permissions of one package, dangerous and granted first. */

@@ -201,7 +201,7 @@ class TrafficUsage {
   );
 }
 
-/// APK / data / cache bytes of one installed app.
+/// App code / data (excluding cache) / cache bytes of one installed app.
 class AppStorageInfo {
   const AppStorageInfo({
     required this.ok,
@@ -273,11 +273,15 @@ class StorageRanking {
     required this.entries,
     required this.permitted,
     this.unsupported = false,
+    this.unavailable = 0,
+    this.failed = false,
   });
 
   final List<StorageRankEntry> entries;
   final bool permitted;
   final bool unsupported;
+  final int unavailable;
+  final bool failed;
 
   int get totalBytes =>
       entries.fold<int>(0, (sum, e) => sum + e.totalBytes);
@@ -1237,7 +1241,7 @@ class NativeApps {
     }
   }
 
-  /// APK / data / cache bytes of one installed app.
+  /// App code / data (excluding cache) / cache bytes of one installed app.
   static Future<AppStorageInfo> appStorage(String packageName) async {
     try {
       final r = await _channel.invokeMethod<Map<dynamic, dynamic>>(
@@ -1251,9 +1255,12 @@ class NativeApps {
   }
 
   /// Every visible app's storage, biggest first.
-  static Future<StorageRanking> storageRanking() async {
+  static Future<StorageRanking> storageRanking({bool apkOnly = false}) async {
     try {
-      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('storageRanking');
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'storageRanking',
+        apkOnly ? {'apkOnly': true} : null,
+      );
       final m = (r ?? {}).cast<dynamic, dynamic>();
       final entries = <StorageRankEntry>[];
       for (final e in (m['entries'] as List?) ?? const []) {
@@ -1265,9 +1272,11 @@ class NativeApps {
         entries: entries,
         permitted: (m['permission'] as bool?) ?? false,
         unsupported: (m['unsupported'] as bool?) ?? false,
+        unavailable: (m['unavailable'] as num?)?.toInt() ?? 0,
+        failed: r == null || m.containsKey('error'),
       );
     } catch (_) {
-      return const StorageRanking(entries: [], permitted: false);
+      return const StorageRanking(entries: [], permitted: false, failed: true);
     }
   }
 
