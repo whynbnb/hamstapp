@@ -96,6 +96,11 @@ class MainActivity : FlutterActivity() {
         pendingShortcut = shortcutFrom(intent)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        plugin?.trimIconCaches()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val id = shortcutFrom(intent) ?: return

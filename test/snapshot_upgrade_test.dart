@@ -276,6 +276,21 @@ void main() {
   });
 
   group('Snapshot facts flag', () {
+    test('snapshots can share identical PNGs without losing older icons', () {
+      final shared = <String, Uint8List?>{};
+      final before = snap([entry('com.a')]).toMap();
+      final anotherIcon = Uint8List.fromList([..._icon, 0]);
+      final changed = entry('com.a').toMap()..['icon'] = base64Encode(anotherIcon);
+      final after = {...before, 'entries': [entry('com.b').toMap(), changed]};
+
+      final first = Snapshot.fromMap(before, sharedIcons: shared);
+      final second = Snapshot.fromMap(after, sharedIcons: shared);
+      expect(second.entries.first.icon, same(first.entries.single.icon));
+      expect(second.entries.last.icon, anotherIcon);
+      expect(first.toMap(), before);
+      expect(second.toMap(), after);
+    });
+
     test('a snapshot knows whether it carries facts', () {
       expect(snap([entry('com.a')]).hasFacts, isFalse);
       expect(snap([entry('com.a', permissions: [camera])]).hasFacts, isTrue);

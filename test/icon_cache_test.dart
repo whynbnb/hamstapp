@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -91,6 +93,48 @@ void main() {
 
     expect(calls, 0);
     expect(find.byType(Image), findsOneWidget);
+  });
+
+  testWidgets('APK file icons use bounded decoding without a native fetch', (
+    tester,
+  ) async {
+    const channel = MethodChannel('hamstapp/apps');
+    var calls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getAppIcon') calls++;
+      return null;
+    });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    final dir = Directory.systemTemp.createTempSync('hamstapp-icon-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/icon.png')..writeAsBytesSync(_png);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: AppIcon(
+            packageName: 'com.apk',
+            label: 'APK',
+            filePath: file.path,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final image = tester.widget<Image>(find.byType(Image)).image as ResizeImage;
+    expect(image.width, 96); // 44 dp at 2x, rounded to the next shared size.
+    expect(image.height, 96);
+    expect(image.policy, ResizeImagePolicy.fit);
+    expect(image.allowUpscaling, isFalse);
+    expect((image.imageProvider as FileImage).file.path, file.path);
+    expect(calls, 0);
   });
 
   test('batch saves are coalesced and identical bytes are skipped', () async {

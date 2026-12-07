@@ -29,6 +29,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   static const int _settingsTab = 3;
 
   late int _index;
+  final Set<int> _visited = {};
+  late final AppState _app;
+  bool _wasScanning = false;
 
   /// Last tab that was not Settings, so leaving Settings can return to it.
   int _lastContentIndex = 0;
@@ -48,7 +51,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _index = context.read<AppState>().lastHomeIndex.clamp(0, 3);
+    _app = context.read<AppState>();
+    _index = _app.lastHomeIndex.clamp(0, 3);
+    _visited.add(_index);
+    _wasScanning = _app.scanning;
+    _app.addListener(_onScanChanged);
     if (_index != _settingsTab) _lastContentIndex = _index;
     // Launcher long-press shortcuts: one that started this process, plus any
     // tapped while it is alive.
@@ -58,9 +65,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _app.removeListener(_onScanChanged);
     _shortcutSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onScanChanged() {
+    final scanning = _app.scanning;
+    if (_wasScanning && !scanning) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showAppsStats(context, _app);
+      });
+    }
+    _wasScanning = scanning;
   }
 
   Future<void> _consumeStartupShortcut() async {
@@ -180,7 +198,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (i != _settingsTab) _lastContentIndex = i;
     if (i != _index || forceHaptic) state.haptic(HapticTrigger.mainTabs);
     state.setLastHomeIndex(i);
-    setState(() => _index = i);
+    setState(() {
+      _index = i;
+      _visited.add(i);
+    });
   }
 
   @override
@@ -226,7 +247,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     const screens = [
       QuickLaunchScreen(),
-      AppsScreen(),
+      AppsScreen(showStatsAfterScan: false),
       SnapshotsScreen(),
       SettingsScreen(),
     ];
@@ -246,7 +267,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       onLongPress: longPress == CollapsedNavLongPress.none
           ? null
           : () => _onCollapsedNavLongPress(state, longPress),
-      child: IndexedStack(index: _index, children: screens),
+      child: IndexedStack(
+        index: _index,
+        children: [
+          for (var i = 0; i < screens.length; i++)
+            if (_visited.contains(i))
+              TickerMode(enabled: i == _index, child: screens[i])
+            else
+              const SizedBox.shrink(),
+        ],
+      ),
     );
 
     final Widget scaffold = switch (mode) {

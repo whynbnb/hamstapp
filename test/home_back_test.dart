@@ -4,7 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:hamstapp/models/app_info.dart';
+import 'package:hamstapp/screens/apps_screen.dart';
 import 'package:hamstapp/screens/home_screen.dart';
+import 'package:hamstapp/screens/settings_screen.dart';
+import 'package:hamstapp/screens/snapshots_screen.dart';
 import 'package:hamstapp/services/storage.dart';
 import 'package:hamstapp/state/app_state.dart';
 
@@ -60,6 +63,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.byType(AppsScreen, skipOffstage: false), findsNothing);
+    expect(find.byType(SnapshotsScreen, skipOffstage: false), findsNothing);
+    expect(find.byType(SettingsScreen, skipOffstage: false), findsNothing);
+
     Finder railItem(String label) => find.descendant(
       of: find.byType(NavigationRail),
       matching: find.text(label),
@@ -69,14 +76,17 @@ void main() {
     await tester.tap(railItem('应用'));
     await tester.pumpAndSettle();
     expect(state.lastHomeIndex, 1);
+    final appsPage = tester.state(find.byType(AppsScreen));
 
     await tester.tap(railItem('设置'));
     await tester.pumpAndSettle();
     expect(state.lastHomeIndex, 3);
+    expect(find.byType(SnapshotsScreen, skipOffstage: false), findsNothing);
 
     // System back should return to 应用, not exit.
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    expect(tester.state(find.byType(AppsScreen)), same(appsPage));
     expect(
       state.lastHomeIndex,
       1,

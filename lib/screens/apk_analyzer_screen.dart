@@ -87,7 +87,13 @@ class _ApkAnalyzerScreenState extends State<ApkAnalyzerScreen> {
     if (path != null && path.isNotEmpty) return path;
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/analyze_${DateTime.now().microsecondsSinceEpoch}.apk');
-    await file.writeAsBytes(await picked.readAsBytes(), flush: true);
+    final output = file.openWrite();
+    try {
+      await output.addStream(picked.readAsByteStream());
+      await output.flush();
+    } finally {
+      await output.close();
+    }
     return file.path;
   }
 

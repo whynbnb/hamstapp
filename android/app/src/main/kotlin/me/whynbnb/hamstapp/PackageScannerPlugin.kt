@@ -50,6 +50,7 @@ import android.os.storage.StorageManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.util.Base64
+import android.util.LruCache
 import android.webkit.CookieManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
@@ -79,7 +80,6 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Locale
 import java.util.Properties
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.zip.ZipFile
 
@@ -124,7 +124,7 @@ class PackageScannerPlugin(
     private var scanResources = emptyMap<String, ScanResources>()
 
     /**
-     * A decoded icon plus the app version it was drawn from. Comparing the
+     * PNG bytes plus the app version they were drawn from. Comparing the
      * stamp on every lookup means an app whose icon changed with an update is
      * never served from a stale entry, without needing a restart.
      */
@@ -137,8 +137,18 @@ class PackageScannerPlugin(
      */
     private data class StampEntry(val stamp: Long, val checkedAt: Long)
 
-    private val iconCache = ConcurrentHashMap<String, CachedIcon>()
-    private val stampCache = ConcurrentHashMap<String, StampEntry>()
+    // Dart already keeps the PNGs it has received. Only retain a small native
+    // cache for bursts of requests that reach us before Dart has those bytes.
+    private val iconCache = object : LruCache<String, CachedIcon>(2 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: CachedIcon): Int = value.bytes.size
+    }
+    private val stampCache = LruCache<String, StampEntry>(512)
+
+    fun trimIconCaches() {
+        iconCache.evictAll()
+        stampCache.evictAll()
+        iconPackMaps.evictAll()
+    }
 
     /** How long a looked-up stamp is reused before asking the package manager. */
     private val stampTtlMs = 2_000L
@@ -154,7 +164,7 @@ class PackageScannerPlugin(
         val stamp = runCatching {
             context.packageManager.getPackageInfo(packageName, 0).lastUpdateTime
         }.getOrDefault(0L)
-        stampCache[packageName] = StampEntry(stamp, now)
+        stampCache.put(packageName, StampEntry(stamp, now))
         return stamp
     }
 
@@ -199,30 +209,27 @@ class PackageScannerPlugin(
                 executor.execute {
                     try {
                         val stamp = iconStamp(pkg, force = refresh)
-                        if (refresh) iconCache.remove(cacheKey)
-                        val cached = iconCache[cacheKey]
+                        val cached = if (refresh) null else iconCache[cacheKey]
                         if (cached != null && cached.stamp == stamp) {
-                            mainHandler.post { result.success(cached.bytes) }
+                            result.success(cached.bytes)
                             return@execute
                         }
-                        // The package was installed or updated since this icon
-                        // was read: drop it and look again.
-                        if (cached != null) iconCache.remove(cacheKey)
+                        // A forced refresh and a stale entry both bypass the cache.
+                        iconCache.remove(cacheKey)
                         val bytes = loadIcon(pkg, size, activity, iconPack)
-                        if (bytes != null) {
-                            iconCache[cacheKey] = CachedIcon(bytes, stamp)
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            iconCache.put(cacheKey, CachedIcon(bytes, stamp))
                         }
-                        mainHandler.post { result.success(bytes) }
+                        result.success(bytes)
                     } catch (t: Throwable) {
                         mainHandler.post { result.error("ICON_FAILED", t.message, null) }
                     }
                 }
             }
-            // Drop every decoded icon (the settings "refresh icon cache" does
+            // Drop the native icon cache (the settings "refresh icon cache" does
             // this before reading them all again).
             "clearIconCache" -> {
-                iconCache.clear()
-                stampCache.clear()
+                trimIconCaches()
                 result.success(true)
             }
             // Just the install/update time of every package: lets the Dart
@@ -829,16 +836,17 @@ class PackageScannerPlugin(
 
     // ------------------------------------------------------------ icon packs
 
-    private val iconPackMaps = HashMap<String, Map<String, String>>()
+    private val iconPackMaps = LruCache<String, Map<String, String>>(2)
 
     /**
      * The icon pack's `appfilter.xml`, as `package/activity -> drawable` (and
-     * `package -> drawable` for packs that map whole packages). Parsed once per
-     * pack and kept in memory: the file has hundreds of entries.
+     * `package -> drawable` for packs that map whole packages). Retain only the
+     * most recent maps: a pack can have thousands of entries.
      *
      * The lookup file and the intent are the de-facto launcher icon-pack
      * conventions, not anything vendor specific.
      */
+    @Synchronized
     private fun iconPackMap(pack: String): Map<String, String> {
         iconPackMaps[pack]?.let { return it }
         val out = HashMap<String, String>()
@@ -846,25 +854,26 @@ class PackageScannerPlugin(
             val res = context.packageManager.getResourcesForApplication(pack)
             val id = res.getIdentifier("appfilter", "xml", pack)
             if (id != 0) {
-                val parser = res.getXml(id)
-                while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-                    if (parser.next() != XmlPullParser.START_TAG) continue
-                    if (parser.name != "item") continue
-                    val drawable = parser.getAttributeValue(null, "drawable")
-                        ?: continue
-                    val component = parser.getAttributeValue(null, "component")
-                    val onlyPackage = parser.getAttributeValue(null, "package")
-                    if (component != null) {
-                        out[component
-                            .replace("ComponentInfo{", "")
-                            .replace("}", "")
-                            .trim()] = drawable
+                res.getXml(id).use { parser ->
+                    while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+                        if (parser.next() != XmlPullParser.START_TAG) continue
+                        if (parser.name != "item") continue
+                        val drawable = parser.getAttributeValue(null, "drawable")
+                            ?: continue
+                        val component = parser.getAttributeValue(null, "component")
+                        val onlyPackage = parser.getAttributeValue(null, "package")
+                        if (component != null) {
+                            out[component
+                                .replace("ComponentInfo{", "")
+                                .replace("}", "")
+                                .trim()] = drawable
+                        }
+                        if (onlyPackage != null) out[onlyPackage.trim()] = drawable
                     }
-                    if (onlyPackage != null) out[onlyPackage.trim()] = drawable
                 }
             }
         }
-        iconPackMaps[pack] = out
+        iconPackMaps.put(pack, out)
         return out
     }
 
@@ -1433,11 +1442,19 @@ class PackageScannerPlugin(
         }) ?: runCatching {
             pm.getApplicationIcon(packageName)
         }.getOrNull() ?: return null
+        return drawablePng(drawable, sizePx)
+    }
+
+    private fun drawablePng(drawable: Drawable, sizePx: Int): ByteArray {
         val bitmap = drawableToBitmap(drawable, sizePx)
-        val stream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-        bitmap.recycle()
-        return stream.toByteArray()
+        try {
+            val stream = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            return stream.toByteArray()
+        } finally {
+            // PackageManager can share a BitmapDrawable's original bitmap.
+            if (bitmap !== (drawable as? BitmapDrawable)?.bitmap) bitmap.recycle()
+        }
     }
 
     private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
@@ -2412,14 +2429,7 @@ class PackageScannerPlugin(
             @Suppress("DEPRECATION")
             info.versionCode.toLong()
         }
-        val icon = runCatching {
-            val drawable = app.loadIcon(pm)
-            val bmp = drawableToBitmap(drawable, 144)
-            val stream = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, stream)
-            bmp.recycle()
-            stream.toByteArray()
-        }.getOrNull()
+        val icon = runCatching { drawablePng(app.loadIcon(pm), 144) }.getOrNull()
         return mapOf(
             "packageName" to info.packageName,
             "appName" to label,
@@ -2484,11 +2494,7 @@ class PackageScannerPlugin(
         }
         val icon = runCatching {
             val drawable = app?.loadIcon(pm) ?: return@runCatching null
-            val bmp = drawableToBitmap(drawable, 192)
-            val stream = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, stream)
-            bmp.recycle()
-            stream.toByteArray()
+            drawablePng(drawable, 192)
         }.getOrNull()
 
         val permissions = (info.requestedPermissions ?: emptyArray<String>()).toList()

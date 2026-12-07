@@ -10,6 +10,9 @@ import 'utils/system_ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Keep recently painted icons warm without retaining an entire app list's
+  // decoded bitmaps. Visible images and the persistent PNG cache are separate.
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 16 * 1024 * 1024;
   final storage = await Storage.instance();
   final state = AppState(storage);
   await state.init();

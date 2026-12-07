@@ -702,8 +702,16 @@ class AppState extends ChangeNotifier {
 
   List<Snapshot> _parseSnapshots(dynamic raw) {
     if (raw is List) {
+      // The same icons occur in many snapshots. Share identical PNG bytes
+      // while loading the batch; the temporary base64 index is then discarded.
+      final sharedIcons = <String, Uint8List?>{};
       return raw
-          .map((e) => Snapshot.fromMap((e as Map).cast<String, dynamic>()))
+          .map(
+            (e) => Snapshot.fromMap(
+              (e as Map).cast<String, dynamic>(),
+              sharedIcons: sharedIcons,
+            ),
+          )
           .toList();
     }
     return <Snapshot>[];
@@ -3159,7 +3167,7 @@ class AppState extends ChangeNotifier {
     if (web != null) {
       final bytes = IconCache.instance[a.packageName];
       if (bytes != null && bytes.isNotEmpty) {
-        icons[a.packageName] = base64Encode(bytes);
+        icons.putIfAbsent(a.packageName, () => base64Encode(bytes));
       }
       return {
         'p': a.packageName,
@@ -3179,7 +3187,7 @@ class AppState extends ChangeNotifier {
     }
     final custom = CustomIcons.instance.bytesFor(a.packageName);
     if (custom != null && custom.isNotEmpty) {
-      icons[a.packageName] = base64Encode(custom);
+      icons.putIfAbsent(a.packageName, () => base64Encode(custom));
     }
     final activity = metaFor(a.packageName).launchActivity;
     return {

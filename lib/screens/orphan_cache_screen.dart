@@ -1,6 +1,3 @@
-import 'dart:io';
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -28,7 +25,6 @@ class _OrphanCacheScreenState extends State<OrphanCacheScreen> {
   List<Map<String, dynamic>> _entries = [];
   bool _loading = true;
   final Set<String> _busy = {};
-  final Map<String, Uint8List?> _icons = {};
 
   @override
   void initState() {
@@ -131,19 +127,6 @@ class _OrphanCacheScreenState extends State<OrphanCacheScreen> {
     return groups;
   }
 
-  Future<Uint8List?> _iconBytes(String? path) async {
-    if (path == null || path.isEmpty) return null;
-    if (_icons.containsKey(path)) return _icons[path];
-    try {
-      final bytes = await File(path).readAsBytes();
-      _icons[path] = bytes;
-      return bytes;
-    } catch (_) {
-      _icons[path] = null;
-      return null;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
@@ -238,14 +221,11 @@ class _OrphanCacheScreenState extends State<OrphanCacheScreen> {
         children: [
           ListTile(
             leading: iconPath != null
-                ? FutureBuilder<Uint8List?>(
-                    future: _iconBytes(iconPath),
-                    builder: (context, snap) => AppIcon(
-                      packageName: pkg,
-                      label: name,
-                      bytes: snap.data,
-                      size: 46,
-                    ),
+                ? AppIcon(
+                    packageName: pkg,
+                    label: name,
+                    filePath: iconPath,
+                    size: 46,
                   )
                 : const CircleAvatar(child: Icon(Icons.android)),
             title: Text(

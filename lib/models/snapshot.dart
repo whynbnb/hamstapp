@@ -77,7 +77,10 @@ class SnapshotEntry {
 
   bool get isInstalled => uninstalledAt == 0;
 
-  factory SnapshotEntry.fromMap(Map<String, dynamic> map) => SnapshotEntry(
+  factory SnapshotEntry.fromMap(
+    Map<String, dynamic> map, {
+    Map<String, Uint8List?>? sharedIcons,
+  }) => SnapshotEntry(
         packageName: map['packageName'] as String,
         appName: map['appName'] as String? ?? '',
         versionName: map['versionName'] as String? ?? '',
@@ -100,16 +103,25 @@ class SnapshotEntry {
         targetSdk: map['targetSdk'] as int? ?? 0,
         installer: map['installer'] as String? ?? '',
         external: map['external'] as bool? ?? false,
-        icon: _decodeIcon(map['icon']),
+        icon: _decodeIcon(map['icon'], sharedIcons),
       );
 
-  static Uint8List? _decodeIcon(Object? raw) {
+  static Uint8List? _decodeIcon(
+    Object? raw,
+    Map<String, Uint8List?>? sharedIcons,
+  ) {
     if (raw is! String || raw.isEmpty) return null;
-    try {
-      return base64Decode(raw);
-    } catch (_) {
-      return null;
+    Uint8List? decode() {
+      try {
+        // Shared icon bytes must not be mutable through another snapshot.
+        final bytes = base64Decode(raw);
+        return sharedIcons == null ? bytes : bytes.asUnmodifiableView();
+      } on FormatException {
+        return null;
+      }
     }
+
+    return sharedIcons == null ? decode() : sharedIcons.putIfAbsent(raw, decode);
   }
 
   Map<String, dynamic> toMap() => {
@@ -181,7 +193,10 @@ class Snapshot {
 
   int get uninstalledCount => entries.length - installedCount;
 
-  factory Snapshot.fromMap(Map<String, dynamic> map) => Snapshot(
+  factory Snapshot.fromMap(
+    Map<String, dynamic> map, {
+    Map<String, Uint8List?>? sharedIcons,
+  }) => Snapshot(
         id: map['id'] as String,
         name: map['name'] as String? ?? '',
         createdAt: map['createdAt'] as int? ?? 0,
@@ -192,8 +207,10 @@ class Snapshot {
                 .toList() ??
             <AppCategory>[],
         entries: (map['entries'] as List?)
-                ?.map((e) =>
-                    SnapshotEntry.fromMap((e as Map).cast<String, dynamic>()))
+                ?.map((e) => SnapshotEntry.fromMap(
+                      (e as Map).cast<String, dynamic>(),
+                      sharedIcons: sharedIcons,
+                    ))
                 .toList() ??
             [],
       );

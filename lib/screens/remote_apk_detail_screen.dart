@@ -1,6 +1,3 @@
-import 'dart:io';
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -39,7 +36,6 @@ class _RemoteApkDetailScreenState extends State<RemoteApkDetailScreen> {
   List<Map<String, dynamic>> _history = [];
   final Set<String> _busy = {};
   final Map<String, double?> _progress = {};
-  final Map<String, Uint8List?> _icons = {};
 
   @override
   void initState() {
@@ -156,19 +152,6 @@ class _RemoteApkDetailScreenState extends State<RemoteApkDetailScreen> {
     _snack(
       context.strings.t('已删除该项缓存（{size}）', {'size': Fmt.size(freed)}),
     );
-  }
-
-  Future<Uint8List?> _iconBytes(String? path) async {
-    if (path == null || path.isEmpty) return null;
-    if (_icons.containsKey(path)) return _icons[path];
-    try {
-      final bytes = await File(path).readAsBytes();
-      _icons[path] = bytes;
-      return bytes;
-    } catch (_) {
-      _icons[path] = null;
-      return null;
-    }
   }
 
   @override
@@ -613,14 +596,11 @@ class _RemoteApkDetailScreenState extends State<RemoteApkDetailScreen> {
     }
     final iconPath = meta?['iconPath'] as String?;
     if (iconPath != null && iconPath.isNotEmpty) {
-      return FutureBuilder<Uint8List?>(
-        future: _iconBytes(iconPath),
-        builder: (context, snap) => AppIcon(
-          packageName: (meta?['packageName'] as String?) ?? '',
-          label: (meta?['appName'] as String?) ?? '',
-          bytes: snap.data,
-          size: 64,
-        ),
+      return AppIcon(
+        packageName: (meta?['packageName'] as String?) ?? '',
+        label: (meta?['appName'] as String?) ?? '',
+        filePath: iconPath,
+        size: 64,
       );
     }
     return const CircleAvatar(

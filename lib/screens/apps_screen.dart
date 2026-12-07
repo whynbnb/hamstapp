@@ -18,7 +18,10 @@ import 'health_screen.dart';
 import 'sync_screen.dart';
 
 class AppsScreen extends StatefulWidget {
-  const AppsScreen({super.key});
+  const AppsScreen({super.key, this.showStatsAfterScan = true});
+
+  /// The home screen handles this itself, including before this tab is opened.
+  final bool showStatsAfterScan;
 
   @override
   State<AppsScreen> createState() => _AppsScreenState();
@@ -38,7 +41,7 @@ class _AppsScreenState extends State<AppsScreen> {
     _wasScanning = _state.scanning;
     // Surface the summary automatically when a scan finishes. Same transient
     // snackbar as long-pressing refresh, so nothing stays on screen.
-    _state.addListener(_onState);
+    if (widget.showStatsAfterScan) _state.addListener(_onState);
   }
 
   @override
@@ -51,7 +54,7 @@ class _AppsScreenState extends State<AppsScreen> {
     final scanning = _state.scanning;
     if (_wasScanning && !scanning) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _showStats(context, _state);
+        if (mounted) showAppsStats(context, _state);
       });
     }
     _wasScanning = scanning;
@@ -113,7 +116,7 @@ class _AppsScreenState extends State<AppsScreen> {
                   message: context.strings.t('刷新应用列表\n长按查看统计信息'),
                   child: InkResponse(
                     onTap: state.scan,
-                    onLongPress: () => _showStats(context, state),
+                    onLongPress: () => showAppsStats(context, state),
                     radius: 24,
                     child: const Padding(
                       padding: EdgeInsets.all(12),
@@ -479,7 +482,7 @@ class _GroupHeaderDelegate extends SliverPersistentHeaderDelegate {
 }
 
 /// Shows the scan/app counters without leaving the screen.
-void _showStats(BuildContext context, AppState state) {
+void showAppsStats(BuildContext context, AppState state) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -21,6 +22,7 @@ class AppIcon extends StatefulWidget {
     required this.label,
     this.size = 44,
     this.bytes,
+    this.filePath,
     this.activity,
     this.showNotificationBadge = true,
   });
@@ -32,6 +34,9 @@ class AppIcon extends StatefulWidget {
   /// Pre-decoded icon bytes (e.g. read from a downloaded APK). When set the
   /// icon is not fetched from the native side.
   final Uint8List? bytes;
+
+  /// On-disk icon of a cached APK, loaded by Flutter's shared image cache.
+  final String? filePath;
 
   /// Show the icon of this launcher entry instead of the app's own. Null uses
   /// whichever entry the app has pinned ([IconCache.activityFor]).
@@ -54,7 +59,6 @@ class _AppIconState extends State<AppIcon> {
   @override
   void initState() {
     super.initState();
-    _loading = widget.bytes == null;
     // Repaint when the shared cache is replaced (e.g. the settings "refresh
     // icon cache" action or a data import).
     IconCache.instance.addListener(_onCacheChanged);
@@ -68,9 +72,8 @@ class _AppIconState extends State<AppIcon> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.packageName != widget.packageName ||
         oldWidget.activity != widget.activity ||
-        oldWidget.bytes != widget.bytes) {
-      _bytes = widget.bytes;
-      _loading = widget.bytes == null;
+        oldWidget.bytes != widget.bytes ||
+        oldWidget.filePath != widget.filePath) {
       _resolve();
     }
   }
@@ -122,6 +125,11 @@ class _AppIconState extends State<AppIcon> {
     }
     if (widget.bytes != null) {
       _bytes = widget.bytes;
+      _loading = false;
+      return;
+    }
+    if (widget.filePath != null) {
+      _bytes = null;
       _loading = false;
       return;
     }
@@ -187,29 +195,46 @@ class _AppIconState extends State<AppIcon> {
   }
 
   Widget _buildIcon(BuildContext context) {
-    final bytes =
-        CustomIcons.instance.bytesFor(widget.packageName) ??
-        _bytes ??
-        widget.bytes;
+    final bytes = _bytes;
+    final path = widget.filePath;
+    final ImageProvider? source = bytes != null
+        ? MemoryImage(bytes)
+        : path != null
+        ? FileImage(File(path))
+        : null;
+    if (source == null) return _placeholder();
+
     final radius = BorderRadius.circular(widget.size * 0.26);
-    if (bytes != null) {
-      return ClipRRect(
-        borderRadius: radius,
-        child: Image.memory(
-          bytes,
-          width: widget.size,
-          height: widget.size,
-          gaplessPlayback: true,
-          filterQuality: FilterQuality.low,
+    final pixels = (widget.size * MediaQuery.devicePixelRatioOf(context)).ceil();
+    // Round up so nearby display sizes share one decoded image. Keep the
+    // source's aspect ratio and never upscale a smaller original in memory.
+    final decodeSize = ((pixels + 15) ~/ 16 * 16).clamp(16, IconCache.fetchSize);
+    return ClipRRect(
+      borderRadius: radius,
+      child: Image(
+        key: ValueKey((_slot, path)),
+        image: ResizeImage(
+          source,
+          width: decodeSize,
+          height: decodeSize,
+          policy: ResizeImagePolicy.fit,
         ),
-      );
-    }
+        width: widget.size,
+        height: widget.size,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.low,
+        errorBuilder: (_, _, _) => _placeholder(),
+      ),
+    );
+  }
+
+  Widget _placeholder() {
     return Container(
       width: widget.size,
       height: widget.size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        borderRadius: radius,
+        borderRadius: BorderRadius.circular(widget.size * 0.26),
         color: _colorFor(widget.label),
       ),
       child: _loading

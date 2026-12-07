@@ -1,6 +1,3 @@
-import 'dart:io';
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -339,7 +336,6 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
   int _loadRequest = 0;
   final Set<String> _installing = {};
   final Map<String, double?> _progress = {};
-  final Map<String, Uint8List?> _icons = {};
 
   @override
   bool get wantKeepAlive => true;
@@ -358,7 +354,6 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
         oldWidget.source.password != widget.source.password ||
         oldWidget.source.keepAllVersions != widget.source.keepAllVersions ||
         oldWidget.reloadToken != widget.reloadToken) {
-      _icons.clear();
       _load();
     }
   }
@@ -509,19 +504,6 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
       _cache = cache;
       _cacheBytes = _cacheBytesOf(cache);
     });
-  }
-
-  Future<Uint8List?> _iconFor(String? path) async {
-    if (path == null || path.isEmpty) return null;
-    if (_icons.containsKey(path)) return _icons[path];
-    try {
-      final bytes = await File(path).readAsBytes();
-      _icons[path] = bytes;
-      return bytes;
-    } catch (_) {
-      _icons[path] = null;
-      return null;
-    }
   }
 
   /// The name a row shows (a nested file keeps its relative path).
@@ -797,13 +779,10 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
     }
     final iconPath = meta?['iconPath'] as String?;
     if (iconPath != null && iconPath.isNotEmpty) {
-      return FutureBuilder<Uint8List?>(
-        future: _iconFor(iconPath),
-        builder: (context, snap) => AppIcon(
-          packageName: (meta?['packageName'] as String?) ?? '',
-          label: apkName,
-          bytes: snap.data,
-        ),
+      return AppIcon(
+        packageName: (meta?['packageName'] as String?) ?? '',
+        label: apkName,
+        filePath: iconPath,
       );
     }
     return const CircleAvatar(child: Icon(Icons.android));
