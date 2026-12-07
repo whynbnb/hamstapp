@@ -109,4 +109,40 @@ void main() {
     expect(site.startUrl, '${origin}photos');
     expect(probes, 0, reason: 'a declared manifest is trusted, no guessing');
   });
+
+  test('probes the entered site without adopting an unrelated redirect', () async {
+    final original = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final other = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => original.close(force: true));
+    addTearDown(() => other.close(force: true));
+    final entry = 'http://127.0.0.1:${original.port}/';
+    final portal = 'http://127.0.0.1:${other.port}/';
+    var portalRequests = 0;
+    other.listen((request) async {
+      portalRequests++;
+      request.response.write('{"name":"Portal","start_url":"/"}');
+      await request.response.close();
+    });
+    original.listen((request) async {
+      final response = request.response;
+      switch (request.uri.path) {
+        case '/':
+        case '/manifest.json':
+          response.statusCode = HttpStatus.found;
+          response.headers.set(HttpHeaders.locationHeader, portal);
+        case '/site.webmanifest':
+          response.write('{}');
+        case '/manifest.webmanifest':
+          response.write('{"name":"Original","display":"standalone"}');
+        default:
+          response.statusCode = HttpStatus.notFound;
+      }
+      await response.close();
+    });
+
+    final site = await PwaDiscovery.discover(entry);
+    expect(site?.manifest?.label, 'Original');
+    expect(site?.startUrl, entry);
+    expect(portalRequests, 0);
+  });
 }

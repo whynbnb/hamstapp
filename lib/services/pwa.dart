@@ -110,9 +110,8 @@ class PwaManifest {
       name: str('name'),
       shortName: str('short_name'),
       description: str('description'),
-      // start_url defaults to the page that linked the manifest; the manifest
-      // URL is the closest thing we have to that.
-      startUrl: resolve(str('start_url'), manifestUrl),
+      // An absent start URL is resolved by discovery against the entry page.
+      startUrl: resolve(str('start_url'), ''),
       scope: resolve(str('scope'), directory),
       display: _displayMode(json['display_override'], json['display']),
       themeColor: parseColor(str('theme_color')),
@@ -224,7 +223,8 @@ class PwaManifest {
       int? channel(String s) {
         if (s.endsWith('%')) {
           final pct = double.tryParse(s.substring(0, s.length - 1));
-          return pct == null ? null : (pct * 255 / 100).round().clamp(0, 255);
+          if (pct == null || !pct.isFinite) return null;
+          return (pct.clamp(0, 100) * 255 / 100).round();
         }
         final value = int.tryParse(s);
         return value?.clamp(0, 255);
@@ -234,9 +234,9 @@ class PwaManifest {
       final g = channel(parts[1]);
       final b = channel(parts[2]);
       if (r == null || g == null || b == null) return 0;
-      final alpha = parts.length >= 4
-          ? ((double.tryParse(parts[3]) ?? 1) * 255).round().clamp(0, 255)
-          : 255;
+      final opacity = parts.length >= 4 ? double.tryParse(parts[3]) ?? 1 : 1;
+      if (!opacity.isFinite) return 0;
+      final alpha = (opacity.clamp(0, 1) * 255).round();
       return (alpha << 24) | (r << 16) | (g << 8) | b;
     }
     const named = <String, int>{
@@ -390,7 +390,10 @@ class PwaDiscovery {
 
     // A manifest address pasted as the identification address, or a site that
     // serves JSON at the root: read it directly.
-    final direct = _manifestFromJson(page.text, page.url);
+    final sameSite = _sameSite(query, page.url);
+    final direct = sameSite
+        ? _manifestFromJson(page.text, page.url, url)
+        : null;
     if (direct != null) {
       AppLog.instance.log(LogModule.apps, '网页识别 · 清单 · ${direct.manifestUrl}');
       return PwaSite(
@@ -405,7 +408,6 @@ class PwaDiscovery {
     // A redirect to another site is a login/activation portal, not the entry:
     // its manifest, title and colours must not be adopted. The manifest at the
     // address the user entered is still worth looking for.
-    final sameSite = _sameSite(query, page.url);
     if (!sameSite) {
       AppLog.instance.log(
         LogModule.apps,
@@ -416,8 +418,15 @@ class PwaDiscovery {
     PwaManifest? manifest;
     final href = sameSite ? findManifestHref(page.text, page.url) : null;
     if (href != null) {
-      final json = await _get(href, timeout: timeout, limit: 512 * 1024);
-      if (json != null) manifest = _decodeManifest(json.text, json.url);
+      final json = await _get(
+        href,
+        timeout: timeout,
+        limit: 512 * 1024,
+        referer: page.url,
+      );
+      if (json != null && _sameSite(href, json.url)) {
+        manifest = _manifestFromJson(json.text, json.url, url);
+      }
     }
     if (!_usable(manifest)) {
       // The page may be a shell that builds its manifest later, or the login
@@ -435,7 +444,7 @@ class PwaDiscovery {
     final manifestIcon = manifest?.bestIcon();
     final pageIcon = sameSite ? findPageIcon(page.text, page.url) : null;
     return PwaSite(
-      url: sameSite ? page.url : query,
+      url: url,
       title: sameSite ? findTitle(page.text) : '',
       secure: security.secure,
       manifest: manifest,
@@ -446,12 +455,16 @@ class PwaDiscovery {
   }
 
   /// A manifest pasted (or served) as JSON; null when [text] is not one.
-  static PwaManifest? _manifestFromJson(String text, String url) {
+  static PwaManifest? _manifestFromJson(String text, String url, String entry) {
     // A UTF-8 BOM is invisible but would stop the `{` test and jsonDecode.
     final body = text.replaceFirst('\uFEFF', '').trimLeft();
     if (!body.startsWith('{')) return null;
     final manifest = _decodeManifest(body, url);
-    return _usable(manifest) ? manifest : null;
+    if (!_usable(manifest)) return null;
+    final start = manifest!.startUrl;
+    // A manifest may be on a CDN, but cannot choose an unrelated launch site.
+    if (start.isNotEmpty && !_sameSite(entry, start)) return null;
+    return manifest;
   }
 
   /// Rejects an empty object: a random JSON endpoint is not a manifest.
@@ -484,8 +497,8 @@ class PwaDiscovery {
         timeout: const Duration(seconds: 6),
         limit: 512 * 1024,
       );
-      if (response == null) continue;
-      final direct = _manifestFromJson(response.text, response.url);
+      if (response == null || !_sameSite(probe, response.url)) continue;
+      final direct = _manifestFromJson(response.text, response.url, url);
       if (direct != null) {
         AppLog.instance.log(LogModule.apps, '网页识别 · 在 $probe 找到清单');
         return direct;
@@ -496,30 +509,37 @@ class PwaDiscovery {
         href,
         timeout: const Duration(seconds: 6),
         limit: 512 * 1024,
+        referer: response.url,
       );
-      if (json == null) continue;
-      final manifest = _decodeManifest(json.text, json.url);
-      if (!_usable(manifest)) continue;
+      if (json == null || !_sameSite(href, json.url)) continue;
+      final manifest = _manifestFromJson(json.text, json.url, url);
+      if (manifest == null) continue;
       AppLog.instance.log(LogModule.apps, '网页识别 · 在 $probe 的页面里找到清单 $href');
       return manifest;
     }
     return null;
   }
 
-  /// Whether two addresses belong to the same site, treating
-  /// `www.example.com` / `m.example.com` / `example.com` as one. A redirect
-  /// within it is a normal move; another domain is a sign-in portal.
+  /// Keep metadata on the same host; allow a standard HTTP-to-HTTPS upgrade.
   static bool _sameSite(String a, String b) {
-    final ha = Uri.tryParse(a)?.host ?? '';
-    final hb = Uri.tryParse(b)?.host ?? '';
-    if (ha.isEmpty || hb.isEmpty || ha == hb) return true;
-    List<String> labels(String host) =>
-        host.toLowerCase().split('.').where((e) => e.isNotEmpty).toList();
-    final la = labels(ha);
-    final lb = labels(hb);
-    if (la.length < 2 || lb.length < 2) return false;
-    return la.sublist(la.length - 2).join('.') ==
-        lb.sublist(lb.length - 2).join('.');
+    final from = _webUri(a);
+    final to = _webUri(b);
+    if (from == null || to == null) return false;
+    final upgrade = from.scheme == 'http' &&
+        to.scheme == 'https' && from.port == 80 && to.port == 443;
+    if (!upgrade && (from.scheme != to.scheme || from.port != to.port)) {
+      return false;
+    }
+    return from.host == to.host;
+  }
+
+  static Uri? _webUri(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    return uri;
   }
 
   /// `<meta name="theme-color">`, the colour a page declares for the browser
@@ -550,6 +570,7 @@ class PwaDiscovery {
       timeout: timeout,
       limit: 4 * 1024 * 1024,
       referer: referer,
+      allowCrossSiteRedirect: true,
     );
     if (response == null || response.bytes.isEmpty) return null;
     return PwaImage(bytes: response.bytes, url: response.url);
@@ -726,41 +747,70 @@ class PwaDiscovery {
     required Duration timeout,
     required int limit,
     String referer = '',
+    bool allowCrossSiteRedirect = false,
   }) async {
-    final uri = Uri.tryParse(url);
-    if (uri == null || !uri.hasScheme) return null;
+    var uri = _webUri(url);
+    if (uri == null) return null;
     final client = HttpClient()..connectionTimeout = timeout;
+    final initial = uri;
     var withCookies = false;
     try {
-      final request = await client.getUrl(uri).timeout(timeout);
-      request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
-      request.headers.set(HttpHeaders.acceptLanguageHeader, 'zh-CN,zh;q=0.9,en;q=0.8');
-      if (referer.isNotEmpty) {
-        request.headers.set(HttpHeaders.refererHeader, referer);
+      final ref = _webUri(referer);
+      for (var attempt = 0; attempt <= 5; attempt++) {
+        final request = await client.getUrl(uri!).timeout(timeout)
+          ..followRedirects = false;
+        request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+        request.headers.set(HttpHeaders.acceptLanguageHeader, 'zh-CN,zh;q=0.9,en;q=0.8');
+        if (ref != null && ref.origin == uri.origin) {
+          request.headers.set(HttpHeaders.refererHeader, ref.removeFragment().toString());
+        }
+        // A linked resource on another site can be read without borrowing
+        // that site's signed-in WebView session.
+        if (_sameSite((ref ?? initial).toString(), uri.toString())) {
+          final cookies = await NativeApps.webViewCookies(uri.toString());
+          if (cookies.isNotEmpty) {
+            request.headers.set(HttpHeaders.cookieHeader, cookies);
+            withCookies = true;
+          }
+        }
+        final response = await request.close().timeout(timeout);
+        if (response.statusCode >= 300 && response.statusCode < 400) {
+          final location = response.headers.value(HttpHeaders.locationHeader);
+          if (location == null || attempt == 5) return null;
+          final next = _webUri(uri.resolve(location).toString());
+          if (next == null) return null;
+          // We never use a foreign redirect response for identification.
+          if (!allowCrossSiteRedirect &&
+              !_sameSite(uri.toString(), next.toString())) {
+            return _Fetched(
+              bytes: const [],
+              text: '',
+              url: next.toString(),
+              withCookies: withCookies,
+            );
+          }
+          await response.drain<void>().timeout(timeout);
+          uri = next;
+          continue;
+        }
+        if (response.statusCode >= 400) return null;
+        final buffer = BytesBuilder(copy: false);
+        await for (final chunk in response.timeout(timeout)) {
+          if (buffer.length + chunk.length > limit) {
+            buffer.add(chunk.sublist(0, limit - buffer.length));
+            break;
+          }
+          buffer.add(chunk);
+        }
+        final bytes = buffer.takeBytes();
+        return _Fetched(
+          bytes: bytes,
+          text: _decode(bytes, response.headers.contentType?.charset),
+          url: uri.toString(),
+          withCookies: withCookies,
+        );
       }
-      // Asked per request, so a cookie is only ever sent to the address it
-      // belongs to. HttpOnly cookies stay invisible here; the window itself
-      // still has them.
-      final cookies = await NativeApps.webViewCookies(url);
-      if (cookies.isNotEmpty) {
-        request.headers.set(HttpHeaders.cookieHeader, cookies);
-        withCookies = true;
-      }
-      final response = await request.close().timeout(timeout);
-      if (response.statusCode >= 400) return null;
-      final bytes = <int>[];
-      await for (final chunk in response.timeout(timeout)) {
-        bytes.addAll(chunk);
-        if (bytes.length > limit) break;
-      }
-      final charset = response.headers.contentType?.charset;
-      final text = _decode(bytes, charset);
-      return _Fetched(
-        bytes: bytes,
-        text: text,
-        url: finalUrl(url, response.redirects.map((r) => r.location)),
-        withCookies: withCookies,
-      );
+      return null;
     } catch (_) {
       return null;
     } finally {
@@ -770,11 +820,7 @@ class PwaDiscovery {
 
   /// The address a response ended up at.
   ///
-  /// A server may send a relative `Location` (`/activate`), which Dart keeps
-  /// as-is in [HttpClientResponse.redirects]; resolving each hop against the
-  /// one before it is what the HTTP client itself did. Taking the raw header
-  /// instead made a site's final URL look like a path, and the entry was later
-  /// loaded as `file:///activate`.
+  /// Resolves relative `Location` values against their respective hops.
   static String finalUrl(String url, Iterable<Uri> locations) {
     var current = url;
     for (final location in locations) {

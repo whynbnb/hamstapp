@@ -562,6 +562,8 @@ class WebAppActivity : Activity() {
         // Sites keep a login in storage, and web apps cache their shell there.
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
         settings.loadsImagesAutomatically = true
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
@@ -596,10 +598,11 @@ class WebAppActivity : Activity() {
                     // standard's rule for out-of-scope pages).
                     return false
                 }
-                // Anything that is not a web page belongs to its own app: mail,
-                // phone numbers, a site's own app, an intent:// link.
-                log("交给其他应用 · $target")
-                openExternal(target)
+                // Only a user-initiated top-level link may open another app.
+                if (request.isForMainFrame && request.hasGesture()) {
+                    log("交给其他应用 · $target")
+                    openExternal(target)
+                }
                 return true
             }
 
@@ -784,7 +787,11 @@ class WebAppActivity : Activity() {
                     ): Boolean {
                         log("新窗口链接改在本窗口打开 · ${request.url}")
                         v.stopLoading()
-                        if (!rendererGone) webView.loadUrl(request.url.toString())
+                        val target = request.url.toString()
+                        if (!rendererGone && request.url.scheme in setOf("http", "https")) {
+                            webView.loadUrl(target)
+                        }
+                        v.post { v.destroy() }
                         return true
                     }
                 }
@@ -830,13 +837,15 @@ class WebAppActivity : Activity() {
     /** Inside the manifest scope means inside this window. */
     private fun inScope(target: String): Boolean {
         val targetUri = Uri.parse(target)
-        if (scope.isNotEmpty()) {
-            return target.startsWith(scope)
-        }
-        // No declared scope: the manifest's directory is the default scope.
         val start = Uri.parse(startUrl)
-        return targetUri.host == start.host &&
-            targetUri.path.orEmpty().startsWith(start.path.orEmpty().substringBeforeLast('/') + "/")
+        fun port(uri: Uri) = if (uri.port != -1) uri.port else if (uri.scheme == "https") 443 else 80
+        fun sameOrigin(uri: Uri) = uri.scheme == start.scheme &&
+            uri.host.equals(start.host, ignoreCase = true) && port(uri) == port(start)
+        if (!sameOrigin(targetUri)) return false
+        val declared = Uri.parse(scope)
+        val prefix = if (sameOrigin(declared)) declared.encodedPath.orEmpty()
+            else start.encodedPath.orEmpty().substringBeforeLast('/') + "/"
+        return targetUri.encodedPath.orEmpty().ifEmpty { "/" }.startsWith(prefix)
     }
 
     /** Opens [url] in the chosen browser, or whatever the system picks. */
@@ -858,12 +867,17 @@ class WebAppActivity : Activity() {
      * `intent://` URL).
      */
     private fun openExternal(url: String): Boolean {
-        val intent = if (url.startsWith("intent:")) {
+        val link = if (url.startsWith("intent:")) {
             runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull()
         } else {
             Intent(Intent.ACTION_VIEW, Uri.parse(url))
         } ?: return false
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val uri = link.data ?: return false
+        if (uri.scheme?.lowercase() in setOf(null, "file", "content", "javascript", "data")) return false
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+            .setPackage(link.`package`)
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             startActivity(intent)
             true
@@ -1016,6 +1030,7 @@ class WebAppActivity : Activity() {
 
     /** One line in the in-app log; a no-op unless the user turned logging on. */
     private fun log(text: String, level: String = "info") {
+        if (!NotificationStore.loggingEnabled) return
         NotificationStore.addEvent(
             "网页应用 · $text",
             level = level,
