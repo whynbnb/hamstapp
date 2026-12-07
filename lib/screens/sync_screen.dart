@@ -336,6 +336,7 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
   int _cacheBytes = 0;
   bool _loading = true;
   String? _error;
+  int _loadRequest = 0;
   final Set<String> _installing = {};
   final Map<String, double?> _progress = {};
   final Map<String, Uint8List?> _icons = {};
@@ -368,18 +369,20 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
       (f['path'] as String?) ?? (f['name'] as String? ?? '');
 
   Future<void> _load() async {
+    final request = ++_loadRequest;
+    final source = widget.source;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final files = await RemoteClient.list(widget.source);
-      // Drop cached copies whose remote file changed (size/mtime) or vanished.
+      final files = await RemoteClient.list(source);
+      if (!mounted || request != _loadRequest) return;
       try {
-        await RemoteClient.pruneCache(widget.source, files);
+        if (source.keepAllVersions) await RemoteClient.pruneCache(source, files);
       } catch (_) {}
-      final cache = await RemoteClient.cacheIndex(widget.source);
-      if (!mounted) return;
+      final cache = await RemoteClient.cacheIndex(source);
+      if (!mounted || request != _loadRequest) return;
       setState(() {
         _files = files;
         _cache = cache;
@@ -387,7 +390,7 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _loadRequest) return;
       setState(() {
         _error = '$e';
         _loading = false;
@@ -615,7 +618,7 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
     final remoteSize = (f['size'] as num?)?.toInt() ?? 0;
     final remoteModified = (f['modified'] as num?)?.toInt() ?? 0;
     final key = (f['path'] as String?) ?? name;
-    final meta = _cache[key];
+    final meta = RemoteClient.matchingCacheEntry(f, _cache[key]);
     final installing = _installing.contains(key);
     final progress = _progress[key];
 
@@ -684,7 +687,7 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
                       icon: const Icon(Icons.download_for_offline_outlined),
                       onPressed: () => _install(f),
                     ),
-                    _itemMenu(f, cached: meta != null),
+                    _itemMenu(f, cached: _cache.containsKey(key)),
                   ],
                 ),
           onTap: installing ? null : () => _openDetail(f),

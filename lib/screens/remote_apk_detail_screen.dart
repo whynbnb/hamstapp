@@ -65,7 +65,8 @@ class _RemoteApkDetailScreenState extends State<RemoteApkDetailScreen> {
   String _keyOf(Map<String, dynamic> f) =>
       (f['path'] as String?) ?? (f['name'] as String? ?? '');
 
-  Map<String, dynamic>? _metaOf(Map<String, dynamic> f) => _cache[_keyOf(f)];
+  Map<String, dynamic>? _metaOf(Map<String, dynamic> f) =>
+      RemoteClient.matchingCacheEntry(f, _cache[_keyOf(f)]);
 
   String _pkgOf(Map<String, dynamic> f, AppState state) {
     final cached = (_metaOf(f)?['packageName'] as String?)?.trim() ?? '';
@@ -80,14 +81,14 @@ class _RemoteApkDetailScreenState extends State<RemoteApkDetailScreen> {
     return (f['name'] as String?) ?? '';
   }
 
-  Future<void> _download(Map<String, dynamic> f, {bool force = false}) async {
+  Future<String> _download(Map<String, dynamic> f, {bool force = false}) async {
     final key = _keyOf(f);
     setState(() {
       _busy.add(key);
       _progress[key] = 0;
     });
     try {
-      await RemoteClient.download(
+      final path = await RemoteClient.download(
         widget.source,
         f,
         force: force,
@@ -100,6 +101,7 @@ class _RemoteApkDetailScreenState extends State<RemoteApkDetailScreen> {
         },
       );
       await _loadCache();
+      return path;
     } finally {
       if (mounted) {
         setState(() {
@@ -120,8 +122,7 @@ class _RemoteApkDetailScreenState extends State<RemoteApkDetailScreen> {
   Future<void> _install(Map<String, dynamic> f) async {
     final s = context.strings;
     try {
-      await _download(f);
-      final path = (_metaOf(f)?['localPath'] as String?) ?? '';
+      final path = await _download(f);
       if (path.isEmpty) throw StateError(s.t('无法读取缓存文件'));
       final outcome = await installLocalApk(path);
       if (!mounted) return;

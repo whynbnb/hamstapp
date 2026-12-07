@@ -45,6 +45,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.AtomicFile
 import android.os.storage.StorageManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -62,6 +63,7 @@ import jcifs.smb.NtlmPasswordAuthenticator
 import jcifs.smb.SmbException
 import jcifs.smb.SmbFile
 import org.apache.commons.net.ftp.FTPClient
+import org.apache.commons.net.ftp.FTPReply
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -73,7 +75,6 @@ import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Locale
@@ -81,10 +82,6 @@ import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.zip.ZipFile
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
 
 /**
  * Native bridge that scans installed packages on a background thread.
@@ -570,7 +567,7 @@ class PackageScannerPlugin(
             }
             "remoteDownload" -> {
                 val config = call.arguments as? Map<*, *> ?: emptyMap<String, Any?>()
-                executor.execute {
+                cacheExecutor.execute {
                     try {
                         val local = downloadRemoteFile(config)
                         mainHandler.post { result.success(local) }
@@ -607,13 +604,13 @@ class PackageScannerPlugin(
             }
             "cacheIndex" -> {
                 val sourceId = call.argument<String>("sourceId") ?: "default"
-                executor.execute {
+                cacheExecutor.execute {
                     val payload = runCatching { cacheIndexPayload(sourceId) }
                         .getOrElse { emptyMap<String, Any?>() }
                     mainHandler.post { result.success(payload) }
                 }
             }
-            "cacheIndexAll" -> executor.execute {
+            "cacheIndexAll" -> cacheExecutor.execute {
                 val payload = runCatching { cacheIndexAllPayload() }
                     .getOrElse { emptyMap<String, Any?>() }
                 mainHandler.post { result.success(payload) }
@@ -621,7 +618,7 @@ class PackageScannerPlugin(
             "cachePrune" -> {
                 val sourceId = call.argument<String>("sourceId") ?: "default"
                 val entries = call.arguments as? Map<*, *> ?: emptyMap<String, Any?>()
-                executor.execute {
+                cacheExecutor.execute {
                     val freed = runCatching { cachePrune(sourceId, entries) }.getOrDefault(0L)
                     mainHandler.post { result.success(freed) }
                 }
@@ -629,7 +626,7 @@ class PackageScannerPlugin(
             "cacheDelete" -> {
                 val sourceId = call.argument<String>("sourceId") ?: "default"
                 val remotePath = call.argument<String>("remotePath") ?: ""
-                executor.execute {
+                cacheExecutor.execute {
                     val freed = runCatching { cacheDelete(sourceId, remotePath) }
                         .getOrDefault(0L)
                     mainHandler.post { result.success(freed) }
@@ -637,13 +634,13 @@ class PackageScannerPlugin(
             }
             "cacheDeleteById" -> {
                 val id = call.argument<String>("id") ?: ""
-                executor.execute {
+                cacheExecutor.execute {
                     val freed = runCatching { cacheDeleteById(id) }
                         .getOrDefault(0L)
                     mainHandler.post { result.success(freed) }
                 }
             }
-            "cacheClear" -> executor.execute {
+            "cacheClear" -> cacheExecutor.execute {
                 val freed = runCatching { cacheClear() }.getOrDefault(0L)
                 mainHandler.post { result.success(freed) }
             }
@@ -1970,7 +1967,10 @@ class PackageScannerPlugin(
             val visited = HashSet<String>()
             fun walk(current: String, rel: String, depth: Int) {
                 if (depth > maxScanDepth || !visited.add(current)) return
-                val files = runCatching { ftp.listFiles(current) }.getOrNull() ?: return
+                val files = ftp.listFiles(current)
+                if (!FTPReply.isPositiveCompletion(ftp.replyCode)) {
+                    throw IllegalStateException("FTP 读取目录失败：$current (${ftp.replyCode})")
+                }
                 for (f in files) {
                     if (f == null) continue
                     val name = f.name ?: continue
@@ -2100,13 +2100,23 @@ class PackageScannerPlugin(
     private fun cacheIndexFile(): File = File(cacheDir(), "index.json")
 
     private fun loadCache(): JSONObject {
-        val f = cacheIndexFile()
-        if (!f.exists()) return JSONObject()
-        return runCatching { JSONObject(f.readText()) }.getOrDefault(JSONObject())
+        return try {
+            JSONObject(AtomicFile(cacheIndexFile()).readFully().toString(Charsets.UTF_8))
+        } catch (_: java.io.FileNotFoundException) {
+            JSONObject()
+        }
     }
 
     private fun saveCache(obj: JSONObject) {
-        runCatching { cacheIndexFile().writeText(obj.toString()) }
+        val file = AtomicFile(cacheIndexFile())
+        val output = file.startWrite()
+        try {
+            output.write(obj.toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
     }
 
     private fun cacheKey(sourceId: String, remotePath: String) = "$sourceId::$remotePath"
@@ -2146,11 +2156,6 @@ class PackageScannerPlugin(
         return freed
     }
 
-    private fun safeName(name: String): String {
-        val s = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        return s.ifEmpty { "download.apk" }
-    }
-
     /**
      * Downloads one remote file (or reuses a matching cached copy), parses its
      * APK metadata and records it in the persistent cache index.
@@ -2176,56 +2181,40 @@ class PackageScannerPlugin(
             val cachedModified = existing.optLong("modified", 0L)
             // Size alone misses replacements of the same length, so also compare
             // the remote mtime when both sides know it.
-            val sizeSame = remoteSize < 0 || cachedSize == remoteSize
+            val sizeSame = remoteSize <= 0 || cachedSize == remoteSize
             val modifiedSame = remoteModified <= 0 ||
                 cachedModified <= 0 ||
                 cachedModified == remoteModified
             if (!force && local.exists() && sizeSame && modifiedSame) {
                 return local.absolutePath
             }
-            // Remote changed (or a refresh was forced): drop the stale copy, or
-            // keep it as history when the source keeps all versions.
-            if (keepAll && local.exists()) {
-                archiveEntry(cache, key, existing)
-            } else {
-                local.delete()
-                val oldIcon = existing.optString("icon")
-                if (oldIcon.isNotEmpty()) runCatching { File(cacheDir(), oldIcon).delete() }
-                cache.remove(key)
-            }
         }
 
-        val fileName =
-            "${Integer.toHexString(key.hashCode())}_${remoteModified}_${remoteSize}_${safeName(name)}"
-        val target = File(cacheDir(), fileName)
+        val target = File.createTempFile("download-", ".apk", cacheDir())
         val downloadId = strArg(config, "downloadId")
         val onProgress: (Long, Long) -> Unit = { received, total ->
             reportProgress(downloadId, received, total)
         }
-        when {
-            protocol == "smb" || protocol == "samba" ->
-                downloadSmb(config, remotePath, target, remoteSize, onProgress)
-            protocol == "webdav" ->
-                downloadWebdav(config, remotePath, target, remoteSize, onProgress)
-            else ->
-                downloadFtp(config, remotePath, target, remoteSize, onProgress)
-        }
-
-        val info = runCatching { apkInfoMap(target.absolutePath) }.getOrNull()
-        var iconName = ""
-        (info?.get("icon") as? ByteArray)?.let { bytes ->
-            iconName = "$fileName.png"
-            runCatching { File(cacheDir(), iconName).writeBytes(bytes) }
-        }
-        val entry = JSONObject().apply {
-            put("file", fileName)
-            put("path", remotePath)
-            put("rel", rel)
-            put("name", name)
-            put("size", target.length())
-            put("modified", remoteModified)
-            put("icon", iconName)
-            if (info != null) {
+        val icon = File(cacheDir(), "${target.name}.png")
+        try {
+            when (protocol) {
+                "smb", "samba" -> downloadSmb(config, remotePath, target, remoteSize, onProgress)
+                "webdav" -> downloadWebdav(config, remotePath, target, remoteSize, onProgress)
+                else -> downloadFtp(config, remotePath, target, remoteSize, onProgress)
+            }
+            val info = apkInfoMap(target.absolutePath)
+                ?: throw IllegalStateException("下载的文件不是可读取的 APK")
+            val hasIcon = (info["icon"] as? ByteArray)?.let { bytes ->
+                runCatching { icon.writeBytes(bytes) }.onFailure { icon.delete() }.isSuccess
+            } ?: false
+            val entry = JSONObject().apply {
+                put("file", target.name)
+                put("path", remotePath)
+                put("rel", rel)
+                put("name", name)
+                put("size", target.length())
+                put("modified", remoteModified)
+                put("icon", if (hasIcon) icon.name else "")
                 put("packageName", info["packageName"] ?: "")
                 put("appName", info["appName"] ?: "")
                 put("versionName", info["versionName"] ?: "")
@@ -2233,9 +2222,19 @@ class PackageScannerPlugin(
                 put("minSdk", info["minSdk"] ?: 0)
                 put("targetSdk", info["targetSdk"] ?: 0)
             }
+            if (keepAll && existing != null) archiveEntry(cache, key, existing)
+            cache.put(key, entry)
+            saveCache(cache)
+        } catch (e: Exception) {
+            target.delete()
+            icon.delete()
+            throw e
         }
-        cache.put(key, entry)
-        saveCache(cache)
+        if (!keepAll && existing != null) {
+            File(cacheDir(), existing.optString("file")).delete()
+            val oldIcon = existing.optString("icon")
+            if (oldIcon.isNotEmpty()) File(cacheDir(), oldIcon).delete()
+        }
         return target.absolutePath
     }
 
@@ -2348,48 +2347,40 @@ class PackageScannerPlugin(
         val port = intArg(config, "port", if (secure) 443 else 80)
         val scheme = if (secure) "https" else "http"
         val path = if (remotePath.startsWith("/")) remotePath else "/$remotePath"
-        val url = URL("$scheme://$host:$port$path")
-        val conn = openConnection(url)
-        try {
-            conn.requestMethod = "GET"
-            conn.connectTimeout = 15000
-            conn.readTimeout = 30000
-            conn.instanceFollowRedirects = true
-            if (!boolArg(config, "anonymous")) {
-                val user = strArg(config, "username")
-                val pass = strArg(config, "password")
-                if (user.isNotEmpty()) {
-                    val token = Base64.encodeToString(
-                        "$user:$pass".toByteArray(Charsets.UTF_8),
-                        Base64.NO_WRAP
-                    )
-                    conn.setRequestProperty("Authorization", "Basic $token")
-                }
+        val base = URL(scheme, host, port, "/")
+        var url = URL(base, path)
+        val user = strArg(config, "username")
+        val auth = if (!boolArg(config, "anonymous") && user.isNotEmpty()) {
+            val pass = strArg(config, "password")
+            "Basic " + Base64.encodeToString("$user:$pass".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        } else null
+        for (attempt in 0..5) {
+            if (url.protocol != base.protocol || !url.host.equals(base.host, ignoreCase = true) ||
+                (if (url.port == -1) url.defaultPort else url.port) != port || url.userInfo != null) {
+                throw IllegalStateException("WebDAV：已阻止跨站重定向")
             }
-            val code = conn.responseCode
-            if (code >= 400) throw IllegalStateException("HTTP $code 下载失败：$path")
-            val size = if (total >= 0) total else conn.contentLengthLong
-            copyWithProgress(conn.inputStream, target.outputStream(), size, onProgress)
-        } finally {
-            runCatching { conn.disconnect() }
+            val conn = url.openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 15000
+                conn.readTimeout = 30000
+                conn.instanceFollowRedirects = false
+                if (auth != null) conn.setRequestProperty("Authorization", auth)
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val size = if (total >= 0) total else conn.contentLengthLong
+                    copyWithProgress(conn.inputStream, target.outputStream(), size, onProgress)
+                    return
+                }
+                val location = conn.getHeaderField("Location")
+                if (code !in 300..399 || location.isNullOrEmpty()) {
+                    throw IllegalStateException("HTTP $code 下载失败：$path")
+                }
+                url = URL(url, location)
+            } finally {
+                conn.disconnect()
+            }
         }
-    }
-
-    /** Opens an HTTP(S) connection; HTTPS skips certificate checks (LAN NAS). */
-    private fun openConnection(url: URL): HttpURLConnection {
-        val conn = url.openConnection() as HttpURLConnection
-        if (conn is HttpsURLConnection) {
-            val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
-                override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-                override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
-                override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
-            })
-            val ctx = SSLContext.getInstance("TLS")
-            ctx.init(null, trustAll, SecureRandom())
-            conn.sslSocketFactory = ctx.socketFactory
-            conn.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
-        }
-        return conn
+        throw IllegalStateException("WebDAV：重定向次数过多")
     }
 
     // ------------------------------------------------------------ apk metadata
@@ -2745,6 +2736,9 @@ class PackageScannerPlugin(
     // ------------------------------------------------------------ cache index
 
     private companion object {
+        // The cache is shared by all Activity instances, including while an
+        // earlier instance finishes a download after it was closed.
+        val cacheExecutor = Executors.newSingleThreadExecutor()
         val DEX_NAME = Regex("classes\\d*\\.dex")
 
         /**
@@ -2864,11 +2858,9 @@ class PackageScannerPlugin(
         )
     }
 
-    /**
-     * Deletes cached APKs whose remote file changed (size differs) or no longer
-     * exists, so the next install re-downloads them. Returns freed bytes.
-     */
+    /** Moves changed copies into history for sources configured to keep them. */
     private fun cachePrune(sourceId: String, payload: Map<*, *>): Long {
+        if (!boolArg(payload, "keepAllVersions")) return 0L
         val list = payload["entries"] as? List<*> ?: return 0L
         val remotes = HashMap<String, Pair<Long, Long>>()
         for (item in list) {
@@ -2877,37 +2869,29 @@ class PackageScannerPlugin(
             remotes[p] = longArg(m, "size", -1L) to longArg(m, "modified", 0L)
         }
         val cache = loadCache()
-        var freed = 0L
-        val keepAll = boolArg(payload, "keepAllVersions")
+        var changed = false
         val prefix = "$sourceId::"
         val keys = cache.keys().asSequence().toList()
         for (key in keys) {
             if (!key.startsWith(prefix) || isHistoricalKey(key)) continue
             val remotePath = key.substring(prefix.length)
             val obj = cache.optJSONObject(key) ?: continue
-            val remote = remotes[remotePath]
-            val remoteSize = remote?.first ?: -2L
-            val remoteModified = remote?.second ?: 0L
+            // An incomplete listing cannot prove that a remote file is gone.
+            val (remoteSize, remoteModified) = remotes[remotePath] ?: continue
             val cachedSize = obj.optLong("size", -1L)
             val cachedModified = obj.optLong("modified", 0L)
-            val fresh = remote != null &&
-                (remoteSize < 0 || cachedSize == remoteSize) &&
+            val fresh = (remoteSize <= 0 || cachedSize == remoteSize) &&
                 (remoteModified <= 0 || cachedModified <= 0 ||
                     cachedModified == remoteModified)
             if (fresh) continue
             val file = File(cacheDir(), obj.optString("file"))
-            if (keepAll && file.exists()) {
-                // Keep the outdated copy as history instead of deleting it.
+            if (file.isFile) {
                 archiveEntry(cache, key, obj)
-            } else {
-                if (file.exists() && file.delete()) freed += obj.optLong("size", 0L)
-                val icon = obj.optString("icon")
-                if (icon.isNotEmpty()) runCatching { File(cacheDir(), icon).delete() }
-                cache.remove(key)
+                changed = true
             }
         }
-        saveCache(cache)
-        return freed
+        if (changed) saveCache(cache)
+        return 0L
     }
 
     /**
@@ -2945,7 +2929,7 @@ class PackageScannerPlugin(
             freed += f.length()
             f.delete()
         }
-        runCatching { cacheIndexFile().delete() }
+        AtomicFile(cacheIndexFile()).delete()
         return freed
     }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -16,6 +18,7 @@ class RemoteClient {
 
   static const int _maxDepth = 6;
   static const int _maxDirs = 500;
+  static const Duration _requestTimeout = Duration(seconds: 30);
 
   static Future<Map<String, dynamic>> test(RemoteSource source) async {
     try {
@@ -65,8 +68,8 @@ class RemoteClient {
       req.headers.contentType = ContentType.json;
       req.headers.contentLength = bytes.length;
       req.add(bytes);
-      final resp = await req.close();
-      await resp.drain<void>();
+      final resp = await req.close().timeout(_requestTimeout);
+      await resp.drain<void>().timeout(_requestTimeout);
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         return target.path;
       }
@@ -91,16 +94,17 @@ class RemoteClient {
     final client = _client();
     try {
       final base = _rootUri(source);
-      final target = remotePath.startsWith('/')
-          ? base.replace(path: remotePath)
-          : base.resolve(remotePath);
+      final target = base.resolve(remotePath);
+      if (!_sameOrigin(base, target)) {
+        throw HttpException('WebDAV: unexpected origin', uri: base);
+      }
       final req = await client.getUrl(target)
         ..followRedirects = false
         ..persistentConnection = false;
       _applyAuth(req, source);
-      final resp = await req.close();
+      final resp = await req.close().timeout(_requestTimeout);
       final builder = BytesBuilder(copy: false);
-      await for (final chunk in resp) {
+      await for (final chunk in resp.timeout(_requestTimeout)) {
         builder.add(chunk);
       }
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
@@ -164,9 +168,8 @@ class RemoteClient {
         .toList(growable: false);
   }
 
-  /// Drops cached APKs whose remote file changed (size or mtime) or disappeared.
-  /// With [RemoteSource.keepAllVersions] the outdated copies are kept as history
-  /// instead of being deleted.
+  /// Archives changed APKs for sources that keep version history. Other
+  /// sources retain their local copy until a replacement download succeeds.
   static Future<int> pruneCache(
       RemoteSource source, List<Map<String, dynamic>> files) {
     return NativeApps.cachePrune(
@@ -180,6 +183,23 @@ class RemoteClient {
           .toList(growable: false),
       keepAllVersions: source.keepAllVersions,
     );
+  }
+
+  /// Only use cached metadata for the current remote file, even when an old
+  /// local copy is still available for offline use.
+  static Map<String, dynamic>? matchingCacheEntry(
+    Map<String, dynamic> remote,
+    Map<String, dynamic>? cached,
+  ) {
+    if (cached == null) return null;
+    final size = (remote['size'] as num?)?.toInt() ?? 0;
+    final modified = (remote['modified'] as num?)?.toInt() ?? 0;
+    final cachedModified = (cached['modified'] as num?)?.toInt() ?? 0;
+    if ((size > 0 && size != cached['size']) ||
+        (modified > 0 && cachedModified > 0 && modified != cachedModified)) {
+      return null;
+    }
+    return cached;
   }
 
   /// Deletes one cached APK so the next fetch re-downloads it. Returns freed
@@ -218,9 +238,13 @@ class RemoteClient {
 
   static HttpClient _client() => HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..userAgent = 'Hamstapp/1.0'
-    // LAN NAS boxes commonly present self-signed certificates.
-    ..badCertificateCallback = (cert, host, port) => true;
+    ..userAgent = 'Hamstapp/1.0';
+
+  static bool _sameOrigin(Uri base, Uri target) =>
+      target.scheme == base.scheme &&
+      target.host == base.host &&
+      target.port == base.port &&
+      target.userInfo.isEmpty;
 
   static void _applyAuth(HttpClientRequest req, RemoteSource source) {
     if (!source.anonymous && source.username.isNotEmpty) {
@@ -241,21 +265,20 @@ class RemoteClient {
       final rootDepth = _depthOf(rootPath);
       final out = <Map<String, dynamic>>[];
       final visited = <String>{};
-      final queue = <Uri>[root];
+      final queue = Queue<Uri>()..add(root);
 
       while (queue.isNotEmpty) {
         if (visited.length >= _maxDirs) break;
-        final dir = queue.removeAt(0);
+        final dir = queue.removeFirst();
         if (!visited.add(dir.toString())) continue;
 
-        final entries = await _propfind(client, source, dir);
+        final (location, entries) = await _propfind(client, source, dir);
+        visited.add(location.toString());
         for (final e in entries) {
           final href = e['href'] as String;
-          var target = dir.resolve(href);
+          final target = location.resolve(href);
+          if (!_sameOrigin(root, target)) continue;
           if (e['isDir'] == true) {
-            if (!target.path.endsWith('/')) {
-              target = target.replace(path: '${target.path}/');
-            }
             if (_depthOf(target.path) - rootDepth <= _maxDepth) {
               queue.add(target);
             }
@@ -266,9 +289,9 @@ class RemoteClient {
                 !extensions.any(lower.endsWith)) {
               continue;
             }
-            final rel = Uri.decodeComponent(target.path.startsWith(rootPath)
-                ? target.path.substring(rootPath.length)
-                : name);
+            final rel = target.path.startsWith(rootPath)
+                ? Uri.decodeComponent(target.path.substring(rootPath.length))
+                : name;
             out.add({
               'name': name,
               'rel': rel,
@@ -291,7 +314,7 @@ class RemoteClient {
   static int _depthOf(String path) =>
       path.split('/').where((s) => s.isNotEmpty).length;
 
-  static Future<List<Map<String, dynamic>>> _propfind(
+  static Future<(Uri, List<Map<String, dynamic>>)> _propfind(
       HttpClient client, RemoteSource source, Uri uri) async {
     var target = uri;
     for (var attempt = 0; attempt <= 5; attempt++) {
@@ -301,15 +324,11 @@ class RemoteClient {
         ..headers.set('Depth', '1')
         ..headers.contentLength = 0;
       _applyAuth(req, source);
-      final resp = await req.close();
-      final bytes = <int>[];
-      await for (final chunk in resp) {
-        bytes.addAll(chunk);
-      }
+      final resp = await req.close().timeout(_requestTimeout);
       final code = resp.statusCode;
       if (code >= 300 && code < 400) {
         final loc = resp.headers.value(HttpHeaders.locationHeader);
-        if (loc == null || attempt == 5) {
+        if (loc == null) {
           throw HttpException(
             AppStrings.current.t(
               'HTTP {code}（重定向但无 Location）',
@@ -318,16 +337,33 @@ class RemoteClient {
             uri: target,
           );
         }
-        target = target.resolve(loc);
+        final next = target.resolve(loc);
+        if (!_sameOrigin(uri, next)) {
+          throw HttpException('WebDAV: cross-origin redirect blocked', uri: uri);
+        }
+        if (attempt == 5) break;
+        await resp.drain<void>().timeout(_requestTimeout);
+        target = next;
         continue;
       }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in resp.timeout(_requestTimeout)) {
+        if (bytes.length + chunk.length > 8 * 1024 * 1024) {
+          throw HttpException('WebDAV: directory response too large', uri: target);
+        }
+        bytes.add(chunk);
+      }
+      final body = bytes.takeBytes();
       if (code >= 400) {
         throw HttpException(
-          'HTTP $code ${resp.reasonPhrase}${_hint(code)}${_snippet(bytes)}',
+          'HTTP $code ${resp.reasonPhrase}${_hint(code)}${_snippet(body)}',
           uri: target,
         );
       }
-      return parseWebdavEntries(utf8.decode(bytes, allowMalformed: true));
+      return (
+        target,
+        parseWebdavEntries(utf8.decode(body, allowMalformed: true)),
+      );
     }
     throw HttpException(
       AppStrings.current.t('重定向次数过多'),
@@ -359,12 +395,6 @@ class RemoteClient {
 
   // --------------------------------------------------------------- parsing
 
-  /// Last path segment of an already percent-decoded path.
-  static String _basename(String path) {
-    final parts = path.trim().split('/').where((s) => s.isNotEmpty).toList();
-    return parts.isEmpty ? '' : parts.last;
-  }
-
   /// Parses a WebDAV `multistatus` XML body into raw entries (files and
   /// collections). Prefix-agnostic because servers use D:, d:, lp1: or none.
   static List<Map<String, dynamic>> parseWebdavEntries(String xml) {
@@ -383,13 +413,15 @@ class RemoteClient {
     for (final block in blocks) {
       final href = hrefRe.firstMatch(block)?.group(1);
       if (href == null) continue;
-      final decoded = Uri.decodeComponent(href.trim());
-      final name = _basename(decoded);
+      final address = href.trim().replaceAll('&amp;', '&');
+      final uri = Uri.tryParse(address);
+      if (uri == null) continue;
+      final name = uri.pathSegments.lastWhere((s) => s.isNotEmpty, orElse: () => '');
       if (name.isEmpty) continue;
       out.add({
-        'href': decoded,
+        'href': address,
         'name': name,
-        'isDir': decoded.endsWith('/'),
+        'isDir': uri.path.endsWith('/'),
         'size': int.tryParse(lenRe.firstMatch(block)?.group(1) ?? '') ?? 0,
         'modified': _parseHttpDate(modRe.firstMatch(block)?.group(1)),
       });

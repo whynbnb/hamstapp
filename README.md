@@ -211,6 +211,9 @@ into a fast, fully customisable launcher. Everything is stored locally: no accou
 
 ### 🌐 Remote APK sources
 - Browse and install from **FTP**, **SMB / Samba** and **WebDAV** sources.
+  HTTPS WebDAV requires a valid, trusted certificate. Certificate bypass and cross-origin redirects
+  are unsupported. FTP and HTTP WebDAV are unencrypted. Full JSON backups can contain saved
+  sync-source credentials and are not encrypted by the app.
 - At a glance: new, update, already installed, or newer-than-yours; one-tap download + install.
 - **Explicit refresh** (the refresh button in the header, or pull down); a thin bar shows the reload.
 - Sort the list **by name** (pinyin-aware) or **by update time** (newest first); the choice is remembered.
