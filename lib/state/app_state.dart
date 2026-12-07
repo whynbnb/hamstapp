@@ -4106,7 +4106,8 @@ class AppState extends ChangeNotifier {
         'backup_lists': backupLists.map((b) => b.toMap()).toList(),
         'tiles': tiles.map((t) => t.toMap()).toList(),
         'tile_pages': tilePages.map((p) => p.toMap()).toList(),
-        'apps': apps.map((a) => a.toMap()).toList(),
+         'apps': apps.map((a) => a.toMap()).toList(),
+        'web_apps': webApps.map((w) => w.toMap()).toList(),
         'settings': settings,
         'launch_log': launchLog.map((e) => e.toMap()).toList(),
         'icons': IconCache.instance.toJson(),
@@ -4152,6 +4153,7 @@ class AppState extends ChangeNotifier {
     final newTiles = _parseTiles(d['tiles']);
     var newPages = _parseTilePages(d['tile_pages']);
     final newApps = _parseApps(d['apps']);
+    final newWebApps = _backupWebApps(d, newApps);
     final newSettings = _parseSettings(d['settings']);
     final newLaunchLog = _parseLaunchLog(d['launch_log']);
     final newIcons = IconCache.decode(d['icons']);
@@ -4181,14 +4183,10 @@ class AppState extends ChangeNotifier {
     backupLists = newBackupLists;
     tiles = newTiles;
     tilePages = newPages;
-    // Web entries ride along in the backup as apps (they have to, so their
-    // tiles and metadata make sense); on the way back in they go to their own
-    // store, where a scan cannot touch them.
-    webApps = newApps
-        .where((a) => a.isWebEntry || WebApp.isWebId(a.packageName))
-        .map(WebApp.fromAppInfo)
+    webApps = newWebApps;
+    apps = newApps
+        .where((a) => !a.isWebEntry && !WebApp.isWebId(a.packageName))
         .toList();
-    apps = newApps.where((a) => !WebApp.isWebId(a.packageName)).toList();
     settings = newSettings;
     launchLog = newLaunchLog;
     IconCache.instance.replaceAll(newIcons);
@@ -4206,6 +4204,18 @@ class AppState extends ChangeNotifier {
     await _persistAll();
     await applyStatusBarVisibility(showSystemStatusBar);
     notifyListeners();
+  }
+
+  List<WebApp> _backupWebApps(Map<String, dynamic> data, List<AppInfo> apps) {
+    if (data.containsKey('web_apps')) {
+      final raw = data['web_apps'];
+      if (raw is! List) throw const FormatException('Invalid web_apps');
+      return _parseWebApps(raw);
+    }
+    return apps
+        .where((a) => a.isWebEntry || WebApp.isWebId(a.packageName))
+        .map(WebApp.fromAppInfo)
+        .toList();
   }
 
   /// What a data package holds and how much of it this device already has, by
@@ -4264,6 +4274,10 @@ class AppState extends ChangeNotifier {
       throw FormatException(AppStrings.current.t('数据包缺少 data 内容'));
     }
     final d = data.cast<String, dynamic>();
+    final incomingWebApps = _backupWebApps(
+      d,
+      d.containsKey('web_apps') ? const [] : _parseApps(d['apps']),
+    );
     final s = AppStrings.current;
     var appsTouched = 0;
     var categoriesAdded = 0;
@@ -4394,6 +4408,11 @@ class AppState extends ChangeNotifier {
       }
     }
 
+    final webIds = webApps.map((w) => w.id).toSet();
+    for (final entry in incomingWebApps) {
+      if (webIds.add(entry.id)) webApps.add(entry);
+    }
+    _rebuildApps();
     _syncIconActivities();
     _pruneLaunchLog();
     await _persistAll();

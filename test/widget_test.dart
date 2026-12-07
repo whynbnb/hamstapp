@@ -1133,6 +1133,36 @@ void main() {
     expect(state.tileDefaultSize, 3);
   });
 
+  test('backup restores full web entries and merges legacy web entries', () async {
+    final source = AppState(_MemStorage());
+    await source.addWebApp(
+      url: 'https://example.com',
+      discoverUrl: 'https://example.com/manifest.json',
+    );
+    final entry = source.webApps.single;
+    await source.updateWebApp(
+      entry.id,
+      openMode: WebApp.openBrowser,
+      browserPackage: 'com.browser',
+    );
+    final backup = source.exportPackage();
+    final restored = AppState(_MemStorage());
+    await restored.importPackage(backup);
+    expect(restored.webApps.single.toMap(), entry.toMap());
+
+    final merged = AppState(_MemStorage());
+    await merged.mergePackage(backup);
+    expect(merged.appByPackage(entry.id)?.isWebEntry, isTrue);
+    expect(merged.webApps.single.toMap(), entry.toMap());
+
+    (backup['data'] as Map).remove('web_apps');
+    await merged.mergePackage(backup);
+    expect(merged.webApps.single.toMap(), entry.toMap());
+    final legacy = AppState(_MemStorage());
+    await legacy.mergePackage(backup);
+    expect(legacy.webApps.single.url, entry.url);
+  });
+
   test('remote source config round-trips through settings', () async {
     final state = AppState(_MemStorage());
     expect(state.remoteSource.configured, isFalse);
