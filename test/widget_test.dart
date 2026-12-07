@@ -1195,6 +1195,21 @@ void main() {
     expect(fresh.remoteSource.anonymous, isFalse);
   });
 
+  test('editing the sync server rotates its cache identity', () async {
+    final state = AppState(_MemStorage());
+    final source = await state.addSyncSource(RemoteSource(
+      protocol: 'webdav', host: 'nas-one', path: '/apks',
+    ));
+    await state.updateSyncSource(source.copyWith(name: 'Renamed'));
+    expect(state.syncSources.single.id, source.id);
+
+    await state.updateSyncSource(source.copyWith(host: 'nas-two'));
+    final moved = state.syncSources.single;
+    expect(moved.host, 'nas-two');
+    expect(moved.id, isNot(source.id));
+    expect(state.activeSyncSourceId, moved.id);
+  });
+
   test('webdav listing parses apk entries', () {
     const xml = '''
 <?xml version="1.0"?>
@@ -1333,7 +1348,7 @@ void main() {
     expect(state.remoteSource.name, 'NAS2');
     expect(state.remoteSource.path, 'apks/sub');
 
-    await state.removeSyncSource(a.id);
+    await state.removeSyncSource(state.remoteSource.id);
     expect(state.syncSources.length, 1);
     expect(state.activeSyncSourceId, b.id);
   });

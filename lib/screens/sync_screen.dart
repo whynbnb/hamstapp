@@ -354,7 +354,9 @@ class _SyncSourceTabState extends State<_SyncSourceTab>
   void didUpdateWidget(covariant _SyncSourceTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.source.id != widget.source.id ||
-        oldWidget.source.summary != widget.source.summary ||
+        !oldWidget.source.sameRepository(widget.source) ||
+        oldWidget.source.password != widget.source.password ||
+        oldWidget.source.keepAllVersions != widget.source.keepAllVersions ||
         oldWidget.reloadToken != widget.reloadToken) {
       _icons.clear();
       _load();

@@ -82,6 +82,15 @@ class RemoteSource {
 
   bool get configured => host.trim().isNotEmpty && path.trim().isNotEmpty;
 
+  /// Whether a cached remote path still refers to the same server and account.
+  bool sameRepository(RemoteSource other) =>
+      protocolLabel == other.protocolLabel &&
+      host.trim().toLowerCase() == other.host.trim().toLowerCase() &&
+      port == other.port &&
+      path.trim() == other.path.trim() &&
+      anonymous == other.anonymous &&
+      (anonymous || (username == other.username && domain == other.domain));
+
   /// Default port for the selected protocol.
   static int defaultPort(String protocol, {bool secure = false}) {
     switch (protocol) {

@@ -4049,6 +4049,13 @@ class AppState extends ChangeNotifier {
       return;
     }
     if (source.name.trim().isEmpty) source.name = source.protocolLabel;
+    if (!list[i].sameRepository(source)) {
+      // Keep the old downloads available in cache management under their old
+      // id, but never substitute them for files from the new repository.
+      final previousId = source.id;
+      source = source.copyWith(id: newSyncSourceId());
+      if (activeSyncSourceId == previousId) settings['sync_active'] = source.id;
+    }
     list[i] = source;
     await _persistSyncSources(list);
   }
