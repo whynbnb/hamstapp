@@ -884,7 +884,9 @@ class AppState extends ChangeNotifier {
       entry.iconUrl = iconUrl;
       await _persistWebApps();
     }
+    await IconCache.instance.flush();
     notifyListeners();
+    await syncHomeWidget(force: true);
     AppLog.instance.log(
       LogModule.apps,
       '网页入口 · 图标已刷新 · ${entry.name} · ${bytes.length}B',

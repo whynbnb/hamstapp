@@ -704,7 +704,7 @@ class PackageScannerPlugin(
             // itself, so it never has to run the recommender or wake Flutter.
             "updateHomeWidget" -> {
                 val json = call.argument<String>("json")
-                executor.execute {
+                widgetExecutor.execute {
                     val ok = if (json.isNullOrBlank()) {
                         false
                     } else {
@@ -721,7 +721,7 @@ class PackageScannerPlugin(
             // is current; the widget itself has no periodic update.
             "updatePageWidget" -> {
                 val json = call.argument<String>("json")
-                executor.execute {
+                widgetExecutor.execute {
                     val ok = if (json.isNullOrBlank()) {
                         false
                     } else {
@@ -2739,6 +2739,7 @@ class PackageScannerPlugin(
         // The cache is shared by all Activity instances, including while an
         // earlier instance finishes a download after it was closed.
         val cacheExecutor = Executors.newSingleThreadExecutor()
+        val widgetExecutor = Executors.newSingleThreadExecutor()
         val DEX_NAME = Regex("classes\\d*\\.dex")
 
         /**
