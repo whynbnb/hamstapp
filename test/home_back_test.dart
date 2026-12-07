@@ -38,6 +38,31 @@ AppInfo _ai(String pkg, String name) => AppInfo(
 );
 
 void main() {
+  testWidgets('a startup share prefills the web editor without adding an entry', (
+    tester,
+  ) async {
+    const channel = MethodChannel('hamstapp/apps');
+    var pending = true;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'consumeSharedItem' && pending) {
+        pending = false;
+        return {'text': 'Example title\nhttps://example.com/path?q=1'};
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    final state = AppState(_MemStorage())
+      ..initialized = true
+      ..apps = [_ai('com.a', 'A')];
+    await tester.pumpWidget(ChangeNotifierProvider<AppState>.value(
+      value: state,
+      child: const MaterialApp(home: HomeScreen()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('https://example.com/path?q=1'), findsOneWidget);
+    expect(state.webApps, isEmpty);
+  });
+
   testWidgets('system back on Settings returns to the previous tab', (
     tester,
   ) async {

@@ -38,10 +38,11 @@ Future<void> showWebAppEditor(
   BuildContext context,
   AppState state, {
   WebApp? entry,
+  String initialUrl = '',
 }) async {
   final result = await showDialog<_Edited>(
     context: context,
-    builder: (_) => _WebAppEditorDialog(entry: entry),
+    builder: (_) => _WebAppEditorDialog(entry: entry, initialUrl: initialUrl),
   );
   if (result == null) return;
 
@@ -83,9 +84,10 @@ Future<void> showWebAppEditor(
 }
 
 class _WebAppEditorDialog extends StatefulWidget {
-  const _WebAppEditorDialog({this.entry});
+  const _WebAppEditorDialog({this.entry, required this.initialUrl});
 
   final WebApp? entry;
+  final String initialUrl;
 
   @override
   State<_WebAppEditorDialog> createState() => _WebAppEditorDialogState();
@@ -96,7 +98,7 @@ class _WebAppEditorDialogState extends State<_WebAppEditorDialog> {
     text: widget.entry?.name ?? '',
   );
   late final TextEditingController _url = TextEditingController(
-    text: widget.entry?.url ?? '',
+    text: widget.entry?.url ?? widget.initialUrl,
   );
   late final TextEditingController _discover = TextEditingController(
     text: widget.entry?.discoverUrl ?? '',

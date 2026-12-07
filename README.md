@@ -126,6 +126,7 @@ into a fast, fully customisable launcher. Everything is stored locally: no accou
 ### 📦 App manager
 - Scan installed apps (optionally including system apps); the list is cached for instant launch.
   On startup and resume, the list refreshes if Android reports an install, update or removal.
+- Share a link or an APK with Hamstapp from Android to open the web entry editor or APK analyzer.
 - **Saved filters:** name a set of conditions in Advanced Search and apply it again from the app list.
 - **Organize in bulk:** long-press in the app list, search results, or a category, then add the
   selection to a category or backup list, favorite it, or hide it. Changes can be undone.

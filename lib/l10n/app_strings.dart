@@ -1314,6 +1314,8 @@ const Map<String, String> _en = <String, String>{
   '连同这一页的磁贴一起复制到新的一页': 'Copy this page and all its tiles to a new page',
   '退出多选': 'Exit selection',
   '批量整理': 'Organize selected apps',
+  '无法读取分享的 APK': 'Could not read the shared APK',
+  '分享内容里没有网址': 'The shared text does not contain a website URL',
   '保存当前筛选': 'Save current filters',
   '常用筛选': 'Saved filters',
   '在高级搜索中保存一组筛选条件': 'Save a filter in Advanced Search to reuse it here.',

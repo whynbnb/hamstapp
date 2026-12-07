@@ -17,6 +17,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
 
@@ -32,6 +33,8 @@ class MainActivity : FlutterActivity() {
      * `consumeShortcut` once it is up; while running the same action is pushed.
      */
     private var pendingShortcut: String? = null
+    private val sharedItems = ArrayDeque<Map<String, String>>()
+    private val shareExecutor = Executors.newSingleThreadExecutor()
 
     /** Extra the static shortcuts carry; see res/xml/shortcuts.xml. */
     private val shortcutExtra = "hamstapp.action"
@@ -86,6 +89,7 @@ class MainActivity : FlutterActivity() {
                     pendingShortcut = null
                     result.success(id)
                 }
+                "consumeSharedItem" -> result.success(sharedItems.removeFirstOrNull())
                 else -> p.onMethodCall(call, result)
             }
         }
@@ -94,6 +98,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingShortcut = shortcutFrom(intent)
+        if (savedInstanceState == null) handleSharedIntent(intent)
     }
 
     override fun onTrimMemory(level: Int) {
@@ -103,9 +108,40 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleSharedIntent(intent)
         val id = shortcutFrom(intent) ?: return
         val sink = shortcutSink
         if (sink != null) sink(id) else pendingShortcut = id
+    }
+
+    private fun enqueueSharedItem(item: Map<String, String>) {
+        sharedItems.addLast(item)
+        notify("sharedItemAvailable")
+    }
+
+    private fun handleSharedIntent(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        if (intent.type == "text/plain") {
+            val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()
+            enqueueSharedItem(text?.let { mapOf("text" to it) } ?: mapOf("error" to "text"))
+            return
+        }
+        @Suppress("DEPRECATION")
+        val uri = runCatching { intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) }.getOrNull()
+            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        if (uri?.scheme != "content" || uri.authority == "$packageName.fileprovider") {
+            enqueueSharedItem(mapOf("error" to "apk"))
+            return
+        }
+        shareExecutor.execute {
+            val declaredApk = intent.type == "application/vnd.android.package-archive"
+            val path = if (declaredApk || queryDisplayName(uri)?.endsWith(".apk", ignoreCase = true) == true) {
+                copyUriToCache(uri)
+            } else null
+            runOnUiThread {
+                if (!isDestroyed) enqueueSharedItem(path?.let { mapOf("apk" to it) } ?: mapOf("error" to "apk"))
+            }
+        }
     }
 
     /**
@@ -245,14 +281,20 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun copyUriToCache(uri: Uri): String? = runCatching {
-        val dir = File(cacheDir, "dropped").apply { mkdirs() }
-        val name = queryDisplayName(uri) ?: "dropped.apk"
-        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val out = File(dir, "${System.currentTimeMillis()}_$safe")
-        contentResolver.openInputStream(uri)?.use { input ->
-            out.outputStream().use { output -> input.copyTo(output) }
-        } ?: return@runCatching null
-        out.absolutePath
+        val input = contentResolver.openInputStream(uri) ?: return@runCatching null
+        input.use {
+            val dir = File(cacheDir, "dropped").apply { mkdirs() }
+            val name = queryDisplayName(uri)?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                ?.takeLast(120)?.takeIf { it.endsWith(".apk", ignoreCase = true) } ?: "received.apk"
+            val out = File.createTempFile("received-", "_$name", dir)
+            try {
+                out.outputStream().use { output -> input.copyTo(output) }
+                out.absolutePath
+            } catch (e: Exception) {
+                out.delete()
+                throw e
+            }
+        }
     }.getOrNull()
 
     private fun queryDisplayName(uri: Uri): String? = runCatching {
@@ -267,6 +309,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        shareExecutor.shutdown()
         channel?.setMethodCallHandler(null)
         plugin?.close()
         plugin = null

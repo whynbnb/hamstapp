@@ -601,6 +601,17 @@ class NativeApps {
       StreamController<Map<String, int>>.broadcast();
   static final StreamController<String> _shortcuts =
       StreamController<String>.broadcast();
+  static final StreamController<void> _sharedItems = StreamController<void>.broadcast();
+
+  static Stream<void> get sharedItems => _sharedItems.stream;
+
+  static Future<Map<String, String>?> consumeSharedItem() async {
+    try {
+      return await _channel.invokeMapMethod<String, String>('consumeSharedItem');
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Paths of APK files dragged onto the window (copied into the app cache).
   static Stream<String> get droppedApks => _dropped.stream;
@@ -660,6 +671,8 @@ class NativeApps {
           if (!_dragging.isClosed) _dragging.add(true);
         case 'apkDragEnded':
           if (!_dragging.isClosed) _dragging.add(false);
+        case 'sharedItemAvailable':
+          _sharedItems.add(null);
         case 'notificationsChanged':
           final m = (call.arguments as Map?)?.cast<dynamic, dynamic>();
           if (!_notifCounts.isClosed) _notifCounts.add(_countsFrom(m?['counts']));

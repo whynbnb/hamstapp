@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/web_app.dart';
 import '../services/icon_cache.dart';
 import '../services/native_apps.dart';
 import '../state/app_state.dart';
@@ -11,6 +12,8 @@ import '../utils/actions.dart';
 import 'global_search_screen.dart';
 import '../widgets/collapsed_nav.dart';
 import '../widgets/uninstall_reason.dart';
+import '../widgets/web_app_editor.dart';
+import 'apk_analyzer_screen.dart';
 import 'apps_screen.dart';
 import 'quick_launch_screen.dart';
 import 'settings_screen.dart';
@@ -46,6 +49,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Launcher long-press shortcuts tapped while the app is running.
   StreamSubscription<String>? _shortcutSub;
+  StreamSubscription<void>? _shareSub;
+  bool _handlingShares = false;
+  bool _shareCheckRequested = false;
 
   @override
   void initState() {
@@ -61,14 +67,51 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // tapped while it is alive.
     _shortcutSub = NativeApps.shortcuts.listen(_handleShortcut);
     unawaited(_consumeStartupShortcut());
+    NativeApps.startListening();
+    _shareSub = NativeApps.sharedItems.listen((_) => unawaited(_handleShares()));
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_handleShares()));
   }
 
   @override
   void dispose() {
     _app.removeListener(_onScanChanged);
     _shortcutSub?.cancel();
+    _shareSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  Future<void> _handleShares() async {
+    _shareCheckRequested = true;
+    if (!mounted || _handlingShares) return;
+    _handlingShares = true;
+    try {
+      while (mounted && _shareCheckRequested) {
+        _shareCheckRequested = false;
+        final item = await NativeApps.consumeSharedItem();
+        if (!mounted || item == null) continue;
+        _shareCheckRequested = true;
+        final apk = item['apk'];
+        if (apk != null && apk.isNotEmpty) {
+          await Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => ApkAnalyzerScreen(initialPath: apk),
+          ));
+          continue;
+        }
+        final text = item['text'] ?? '';
+        final url = RegExp(r'''https?://[^\s<>"']+''', caseSensitive: false)
+            .firstMatch(text)?.group(0) ?? '';
+        if (WebApp.isValidUrl(url)) {
+          await showWebAppEditor(context, _app, initialUrl: url);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+            context.strings.t(item['error'] == 'apk' ? '无法读取分享的 APK' : '分享内容里没有网址'),
+          )));
+        }
+      }
+    } finally {
+      _handlingShares = false;
+    }
   }
 
   void _onScanChanged() {
