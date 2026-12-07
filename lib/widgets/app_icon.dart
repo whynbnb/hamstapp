@@ -49,13 +49,7 @@ class _AppIconState extends State<AppIcon> {
   Uint8List? _bytes;
   bool _loading = false;
 
-  /// Set when the last painted bytes came from [CustomIcons], so removing the
-  /// custom icon can trigger a fresh native lookup.
-  String _customSlot = '';
-
-  /// Whether a native fetch has already been kicked off for this package, so a
-  /// rebuild does not queue a second one.
-  bool _requested = false;
+  int _request = 0;
 
   @override
   void initState() {
@@ -77,7 +71,6 @@ class _AppIconState extends State<AppIcon> {
         oldWidget.bytes != widget.bytes) {
       _bytes = widget.bytes;
       _loading = widget.bytes == null;
-      _requested = false;
       _resolve();
     }
   }
@@ -95,7 +88,6 @@ class _AppIconState extends State<AppIcon> {
     setState(() {
       // The cache was replaced or the pinned entry changed: re-resolve, and
       // allow a fetch when the new slot has nothing yet.
-      _requested = false;
       _resolve();
     });
   }
@@ -108,7 +100,6 @@ class _AppIconState extends State<AppIcon> {
   void _onCustomChanged() {
     if (!mounted) return;
     setState(() {
-      _requested = false;
       _resolve();
     });
   }
@@ -120,26 +111,19 @@ class _AppIconState extends State<AppIcon> {
   /// Decide what to paint for the current package. Called outside build, so it
   /// assigns fields directly.
   void _resolve() {
+    final request = ++_request;
     // A user-chosen icon wins over everything else: that is the whole point of
     // choosing one.
     final custom = CustomIcons.instance.bytesFor(widget.packageName);
     if (custom != null) {
       _bytes = custom;
       _loading = false;
-      _requested = false;
       return;
     }
     if (widget.bytes != null) {
       _bytes = widget.bytes;
       _loading = false;
-      _requested = false;
       return;
-    }
-    // A custom icon that was removed falls back to the launcher icon.
-    if (!CustomIcons.instance.has(widget.packageName) &&
-        IconCache.instance.slotFor(widget.packageName, widget.activity) ==
-            _customSlot) {
-      _customSlot = '';
     }
     final cached = IconCache.instance[_slot];
     if (cached != null) {
@@ -148,15 +132,12 @@ class _AppIconState extends State<AppIcon> {
       return;
     }
     // Not cached: fetch once and remember it.
-    if (_requested) return;
-    _requested = true;
+    _bytes = null;
     _loading = true;
-    _fetch();
+    _fetch(request);
   }
 
-  Future<void> _fetch() async {
-    // Re-read after a custom icon was removed (see [_resolve]).
-    _customSlot = _slot;
+  Future<void> _fetch(int request) async {
     final slot = _slot;
     final activity = IconCache.slotActivity(slot);
     Uint8List? bytes;
@@ -170,7 +151,7 @@ class _AppIconState extends State<AppIcon> {
     } catch (_) {
       bytes = null;
     }
-    if (!mounted) return;
+    if (!mounted || request != _request) return;
     if (bytes != null && bytes.isNotEmpty) {
       IconCache.instance.put(slot, bytes);
     }

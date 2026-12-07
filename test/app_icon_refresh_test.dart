@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,8 +8,10 @@ import 'package:provider/provider.dart';
 import 'package:hamstapp/l10n/app_strings.dart';
 import 'package:hamstapp/models/app_info.dart';
 import 'package:hamstapp/screens/app_detail_screen.dart';
+import 'package:hamstapp/services/icon_cache.dart';
 import 'package:hamstapp/services/storage.dart';
 import 'package:hamstapp/state/app_state.dart';
+import 'package:hamstapp/widgets/app_icon.dart';
 
 class _MemStorage implements Storage {
   final Map<String, dynamic> _data = <String, dynamic>{};
@@ -41,6 +45,27 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('hamstapp/apps'), null),
   );
+
+  testWidgets('a late reply cannot paint the previous app icon', (tester) async {
+    final old = Completer<Uint8List>();
+    final cache = IconCache.instance;
+    cache.replaceAll({});
+    addTearDown(() => cache.replaceAll({}));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('hamstapp/apps'), (call) async {
+      if (call.method == 'getAppIcon' && call.arguments['packageName'] == 'com.old') {
+        return old.future;
+      }
+      return null;
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: AppIcon(packageName: 'com.old', label: 'Old')));
+    await tester.pumpWidget(const MaterialApp(home: AppIcon(packageName: 'com.next', label: 'Next')));
+    old.complete(Uint8List.fromList([1]));
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsNothing);
+    expect(cache['com.old'], isNull);
+  });
 
   testWidgets('the app detail menu force-refreshes the icon', (tester) async {
     var refreshes = 0;
