@@ -638,8 +638,7 @@ class AppState extends ChangeNotifier {
     unawaited(syncRecentShortcuts());
     unawaited(syncHomeWidget(force: true));
     unawaited(syncPageWidget());
-    // An app updated while 囤囤 was closed: read its icon now, without a scan.
-    unawaited(refreshUpdatedIcons());
+    unawaited(refreshInstalledApps());
   }
 
   void _onNotificationCounts(Map<String, int> counts) {
@@ -1089,6 +1088,12 @@ class AppState extends ChangeNotifier {
         _kAppsCache,
         result.map((e) => e.toMap()).toList(),
       );
+      for (final previous in installedApps) {
+        final slot = IconCache.instance.slotFor(previous.packageName);
+        if (IconCache.instance.containsKey(slot)) {
+          _iconStamps.putIfAbsent(previous.packageName, () => previous.lastUpdateTime);
+        }
+      }
       apps = result;
       _factsGeneration++;
       _factsFuture = null;
@@ -1709,8 +1714,6 @@ class AppState extends ChangeNotifier {
     final slot = IconCache.instance.slotFor(packageName);
     if (!IconCache.instance.containsKey(slot)) return true;
     final stamp = _iconStamps[packageName];
-    // An icon read from a *newer* system version than the last scan knows is
-    // already current (see [refreshUpdatedIcons]), so `<` rather than `!=`.
     return stamp == null || stamp < app.lastUpdateTime;
   }
 
@@ -1753,10 +1756,6 @@ class AppState extends ChangeNotifier {
 
   Future<int>? _iconRefresh;
 
-  /// When the package stamps were last checked (see [refreshUpdatedIcons]).
-  int _lastIconCheckAt = 0;
-  static const int kIconCheckGapMs = 2 * 60 * 1000;
-
   /// Drop the icon cache and re-read icons for every installed app from the
   /// system. Returns how many icons were (re)loaded.
   ///
@@ -1769,41 +1768,36 @@ class AppState extends ChangeNotifier {
   /// re-reading the whole list; returns how many icons were re-read.
   Future<int> refreshChangedIcons() => _startIconRefresh(all: false);
 
-  /// Compares the package manager's install/update times with what the last
-  /// scan saw and re-reads the icons of apps that changed since. Cheap enough
-  /// to run on start-up and whenever 囤囤 returns to the foreground, so an app
-  /// updated while it was closed still gets its new icon without a full scan.
-  Future<int> refreshUpdatedIcons({bool force = false}) async {
-    if (installedApps.isEmpty) return 0;
-    // Cheap, but not free (it walks every package): a resume a few seconds
-    // after the last check does not need to do it again.
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (!force && now - _lastIconCheckAt < kIconCheckGapMs) return 0;
-    _lastIconCheckAt = now;
-    final systemStamps = await NativeApps.packageStamps();
-    if (systemStamps.isEmpty) return 0;
-    final due = <AppInfo>[];
-    for (final a in installedApps) {
-      final fresh = systemStamps[a.packageName];
-      if (fresh == null || fresh <= a.lastUpdateTime) continue;
-      final known = _iconStamps[a.packageName];
-      if (known != null && known >= fresh) continue;
-      due.add(a);
+  bool _checkingInstalledApps = false;
+
+  /// A lightweight inventory check on startup/resume; run the full scan only
+  /// when Android reports an install, removal or update.
+  Future<void> refreshInstalledApps() async {
+    if (_checkingInstalledApps || scanning || _restoringBackup) return;
+    _checkingInstalledApps = true;
+    final previous = installedApps;
+    final includeSystem = includeSystemInScan;
+    try {
+      final stamps = await NativeApps.packageStamps(includeSystem: includeSystem);
+      if (stamps == null || !identical(previous, installedApps) ||
+          includeSystem != includeSystemInScan) {
+        return;
+      }
+      if (stamps.length != previous.length ||
+          previous.any((app) => stamps[app.packageName] != app.lastUpdateTime)) {
+        await scan();
+      }
+    } finally {
+      _checkingInstalledApps = false;
     }
-    if (due.isEmpty) return 0;
-    return _startIconRefresh(all: false, systemStamps: systemStamps, only: due);
   }
 
-  Future<int> _startIconRefresh({
-    required bool all,
-    Map<String, int>? systemStamps,
-    List<AppInfo>? only,
-  }) {
+  Future<int> _startIconRefresh({required bool all}) {
     final running = _iconRefresh;
     if (running != null) return running;
     final run = all
         ? _runIconRefresh()
-        : _runChangedIconRefresh(systemStamps: systemStamps, only: only);
+        : _runChangedIconRefresh();
     _iconRefresh = run;
     // Clear the guard in a microtask, not inside the body: a run that returns
     // before its first await would otherwise be pinned for the whole session.
@@ -1854,32 +1848,24 @@ class AppState extends ChangeNotifier {
     return next.length;
   }
 
-  Future<int> _runChangedIconRefresh({
-    Map<String, int>? systemStamps,
-    List<AppInfo>? only,
-  }) async {
+  Future<int> _runChangedIconRefresh() async {
     final pack = IconCache.instance.iconPack;
-    final due = only ?? <AppInfo>[];
+    final due = <AppInfo>[];
     var stampsChanged = false;
-    if (only == null) {
-      for (final a in installedApps) {
-        final slot = IconCache.instance.slotFor(a.packageName);
-        final baseline = a.lastUpdateTime;
-        final known = _iconStamps[a.packageName];
-        final cached = IconCache.instance.containsKey(slot);
-        if (known == null) {
-          // An icon painted before stamps existed is taken as belonging to
-          // the version the list knows; it is not re-read. Apps with no icon
-          // are left to AppIcon's on-demand fetch — prefetching every one of
-          // them after each scan made the whole app crawl.
-          if (cached) {
-            _iconStamps[a.packageName] = baseline;
-            stampsChanged = true;
-          }
-          continue;
+    for (final a in installedApps) {
+      final slot = IconCache.instance.slotFor(a.packageName);
+      final baseline = a.lastUpdateTime;
+      final known = _iconStamps[a.packageName];
+      final cached = IconCache.instance.containsKey(slot);
+      if (known == null) {
+        // Leave apps without an icon to the on-demand fetch in AppIcon.
+        if (cached) {
+          _iconStamps[a.packageName] = baseline;
+          stampsChanged = true;
         }
-        if (known < baseline || !cached) due.add(a);
+        continue;
       }
+      if (known != baseline || !cached) due.add(a);
     }
     if (due.isEmpty) {
       if (stampsChanged) await _persistIconStamps();
@@ -1903,8 +1889,7 @@ class AppState extends ChangeNotifier {
           IconCache.instance.slotFor(a.packageName),
           bytes,
         );
-        _iconStamps[a.packageName] =
-            systemStamps?[a.packageName] ?? a.lastUpdateTime;
+        _iconStamps[a.packageName] = a.lastUpdateTime;
         count++;
       } catch (_) {
         // Keep going: one unreadable icon must not abort the refresh.
@@ -1952,8 +1937,7 @@ class AppState extends ChangeNotifier {
     IconCache.instance.put(IconCache.instance.slotFor(packageName), bytes);
     IconCache.instance.notifyUpdated();
     if (app != null) {
-      // Keep a stamp taken from a *newer* system version (see
-      // [refreshUpdatedIcons]); never move it backwards.
+      // Never move the cached stamp backwards.
       final known = _iconStamps[packageName];
       _iconStamps[packageName] =
           known == null || known < app.lastUpdateTime

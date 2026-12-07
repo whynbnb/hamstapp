@@ -227,12 +227,16 @@ class PackageScannerPlugin(
             }
             // Just the install/update time of every package: lets the Dart
             // side notice an app update (new icon) without a full scan.
-            "packageStamps" -> executor.execute {
-                val stamps = runCatching {
-                    context.packageManager.getInstalledPackages(0)
-                        .associate { it.packageName to it.lastUpdateTime }
-                }.getOrDefault(emptyMap<String, Long>())
-                mainHandler.post { result.success(stamps) }
+            "packageStamps" -> {
+                val includeSystem = call.argument<Boolean>("includeSystem") ?: true
+                scanExecutor.execute {
+                    val stamps = runCatching {
+                        context.packageManager.getInstalledPackages(0)
+                            .filter { includeSystem || ((it.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) == 0 }
+                            .associate { it.packageName to it.lastUpdateTime }
+                    }.getOrNull()
+                    result.success(stamps)
+                }
             }
             // Installed icon packs (ADW/Nova/Lawnchair-compatible themes).
             "iconPacks" -> executor.execute {

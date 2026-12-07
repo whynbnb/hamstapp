@@ -804,19 +804,20 @@ class NativeApps {
 
   /// Install/update time of every installed package, keyed by package name.
   /// Lets the icon cache notice an app update without a full app scan.
-  static Future<Map<String, int>> packageStamps() async {
+  static Future<Map<String, int>?> packageStamps({bool includeSystem = true}) async {
     try {
       final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         'packageStamps',
+        {'includeSystem': includeSystem},
       );
-      if (raw == null) return const <String, int>{};
+      if (raw == null) return null;
       return {
         for (final e in raw.entries)
           if (e.key is String && e.value is num)
             e.key as String: (e.value as num).toInt(),
       };
     } catch (_) {
-      return const <String, int>{};
+      return null;
     }
   }
 

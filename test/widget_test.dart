@@ -337,42 +337,42 @@ void main() {
     expect((stored['com.a'] as num).toInt(), 5000);
   });
 
-  test('refreshUpdatedIcons only reads apps updated while away', () async {
-    IconCache.instance.replaceAll(<String, Uint8List>{});
+  test('returning to the app scans only when the installed list changed', () async {
     const channel = MethodChannel('hamstapp/apps');
-    var iconCalls = 0;
-    var stampCalls = 0;
+    var scans = 0;
+    Map<String, int>? stamps = {'com.a': 0, 'com.b': 0};
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'getAppIcon') {
-        iconCalls++;
-        return Uint8List.fromList([9, 9, 9]);
-      }
-      if (call.method == 'packageStamps') {
-        stampCalls++;
-        // com.a was updated (100 > 0); com.b is unchanged.
-        return {'com.a': 100, 'com.b': 0};
+      if (call.method == 'packageStamps') return stamps;
+      if (call.method == 'getInstalledApps') {
+        scans++;
+        return [
+          _ai('com.a', 'A').toMap()..['lastUpdateTime'] = 100,
+          _ai('com.c', 'C').toMap(),
+        ];
       }
       return null;
     });
     addTearDown(() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
-      IconCache.instance.replaceAll(<String, Uint8List>{});
     });
 
     final state = AppState(_MemStorage())
       ..apps = [_ai('com.a', 'A'), _ai('com.b', 'B')];
 
-    expect(await state.refreshUpdatedIcons(), 1);
-    expect(stampCalls, 1);
-    expect(iconCalls, 1);
-    expect(state.iconFor('com.a'), isNotNull);
-    expect(state.iconFor('com.b'), isNull);
-
-    // The version already read is not read again on the next check.
-    expect(await state.refreshUpdatedIcons(), 0);
-    expect(iconCalls, 1);
+    await state.refreshInstalledApps();
+    expect(scans, 0);
+    stamps = null;
+    await state.refreshInstalledApps();
+    expect(scans, 0);
+    stamps = {'com.a': 100, 'com.c': 0};
+    await state.refreshInstalledApps();
+    expect(scans, 1);
+    expect(state.installedApps.map((app) => app.packageName), ['com.a', 'com.c']);
+    expect(state.pendingUninstalls.single.packageName, 'com.b');
+    await state.refreshInstalledApps();
+    expect(scans, 1);
   });
 
   test('refreshAppIcon replaces the cached copy', () async {
