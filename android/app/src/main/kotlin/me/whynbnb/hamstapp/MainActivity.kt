@@ -159,7 +159,8 @@ class MainActivity : FlutterActivity() {
 
     /** The shortcut id carried by [intent], if it is one of ours. */
     private fun shortcutFrom(intent: Intent?): String? {
-        val id = intent?.getStringExtra(shortcutExtra) ?: return null
+        if (intent?.action != shortcutAction) return null
+        val id = intent.getStringExtra(shortcutExtra) ?: return null
         return id.takeIf { it.isNotEmpty() }
     }
 
@@ -261,6 +262,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        channel?.setMethodCallHandler(null)
+        plugin?.close()
         plugin = null
         channel = null
         shortcutSink = null

@@ -22,6 +22,7 @@ import android.content.pm.PackageManager
 import android.content.pm.PermissionInfo
 import android.content.pm.ResolveInfo
 import android.content.pm.Signature
+import android.content.res.Configuration
 import android.content.pm.SigningInfo
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -97,15 +98,33 @@ class PackageScannerPlugin(
     private val channel: MethodChannel
 ) : MethodChannel.MethodCallHandler {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newFixedThreadPool(4)
+    private val scanExecutor = Executors.newSingleThreadExecutor()
+    private val torchManager = context.getSystemService(CameraManager::class.java)
+    private var torchCallback: CameraManager.TorchCallback? = null
+
     init {
-        // Load the persisted unread-notification state as soon as the bridge
-        // exists, so counts are available even before the listener connects.
         NotificationStore.init(context)
         registerTorchCallback()
     }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newFixedThreadPool(4)
+    fun close() {
+        torchCallback?.let { callback -> runCatching { torchManager?.unregisterTorchCallback(callback) } }
+        executor.shutdown()
+        scanExecutor.shutdown()
+    }
+
+    private data class ScanResources(
+        val firstInstallTime: Long,
+        val lastUpdateTime: Long,
+        val sourceDir: String?,
+        val label: String,
+        val size: Long,
+    )
+
+    private var scanConfiguration: Configuration? = null
+    private var scanResources = emptyMap<String, ScanResources>()
 
     /**
      * A decoded icon plus the app version it was drawn from. Comparing the
@@ -146,10 +165,10 @@ class PackageScannerPlugin(
         when (call.method) {
             "getInstalledApps" -> {
                 val includeSystem = call.argument<Boolean>("includeSystem") ?: true
-                executor.execute {
+                scanExecutor.execute {
                     try {
                         val apps = scanApps(includeSystem)
-                        mainHandler.post { result.success(apps) }
+                        result.success(apps)
                     } catch (t: Throwable) {
                         mainHandler.post { result.error("SCAN_FAILED", t.message, null) }
                     }
@@ -455,9 +474,9 @@ class PackageScannerPlugin(
                     )
                 }
             }
-            "appFacts" -> executor.execute {
+            "appFacts" -> scanExecutor.execute {
                 val facts = runCatching { appFacts() }.getOrDefault(emptyMap())
-                mainHandler.post { result.success(facts) }
+                result.success(facts)
             }
             "installSource" -> {
                 val pkg = call.argument<String>("packageName")
@@ -1063,24 +1082,27 @@ class PackageScannerPlugin(
         }
         val packages = pm.getInstalledPackages(flags)
         val out = HashMap<String, Any?>(packages.size * 2)
+        val fingerprints = HashMap<Signature, String>()
+        val sha256 = MessageDigest.getInstance("SHA-256")
         for (info in packages) {
             val app = info.applicationInfo ?: continue
             val permissions = (info.requestedPermissions ?: emptyArray<String>())
                 .sorted()
-            var sha = ""
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val si = info.signingInfo
                 val arr = if (si != null && si.hasMultipleSigners()) {
                     si.apkContentsSigners
                 } else {
                     si?.signingCertificateHistory
                 }
-                sha = arr?.firstOrNull()?.let { certInfo(it)["sha256"] as? String } ?: ""
+                arr?.firstOrNull()
             } else {
                 @Suppress("DEPRECATION")
-                sha = info.signatures?.firstOrNull()
-                    ?.let { certInfo(it)["sha256"] as? String } ?: ""
+                info.signatures?.firstOrNull()
             }
+            val sha = signer?.let {
+                fingerprints.getOrPut(it) { hex(sha256.digest(it.toByteArray()), true) }
+            }.orEmpty()
             out[info.packageName] = mapOf(
                 "permissions" to permissions,
                 "signature" to sha,
@@ -1143,27 +1165,38 @@ class PackageScannerPlugin(
 
     private fun scanApps(includeSystem: Boolean): List<Map<String, Any?>> {
         val pm = context.packageManager
-        // GET_META_DATA so installed web apps (WebAPK / Trusted Web Activity)
-        // can be told apart from ordinary apps — see [webAppUrl]. It costs one
-        // manifest parse per package, which the scan budget can absorb.
+        // Keep the package inventory live, including enabled state and WebAPK metadata.
         val packages: List<PackageInfo> =
             pm.getInstalledPackages(PackageManager.GET_META_DATA)
         val shells = launcherWebApps(pm)
+        val configuration = Configuration(context.resources.configuration)
+        val previous = if (scanConfiguration == configuration) scanResources else emptyMap()
+        val resources = HashMap<String, ScanResources>(packages.size)
         val out = ArrayList<Map<String, Any?>>(packages.size)
         for (info in packages) {
             val app = info.applicationInfo ?: continue
             val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             if (!includeSystem && isSystem) continue
 
-            val label = runCatching { app.loadLabel(pm).toString() }.getOrDefault(info.packageName)
             val sourceDir = app.sourceDir
-            val sizeBytes = if (sourceDir != null) File(sourceDir).length() else 0L
-            val webUrl = webAppUrl(app, info.packageName, shells)
+            val cached = previous[info.packageName]?.takeIf {
+                it.firstInstallTime == info.firstInstallTime &&
+                    it.lastUpdateTime == info.lastUpdateTime && it.sourceDir == sourceDir
+            }
+            val label = cached?.label ?: runCatching { app.loadLabel(pm).toString() }.getOrNull()
+            val sizeBytes = cached?.size ?: sourceDir?.let { File(it).length() } ?: 0L
+            if (label != null && (sourceDir == null || sizeBytes > 0)) {
+                resources[info.packageName] = ScanResources(
+                    info.firstInstallTime, info.lastUpdateTime, sourceDir, label, sizeBytes,
+                )
+            }
+            val webSignal = webAppSignal(app, info.packageName, shells)
+            val webUrl = webAppUrl(app, info.packageName, shells, webSignal)
 
             out.add(
                 mapOf(
                     "packageName" to info.packageName,
-                    "appName" to label,
+                    "appName" to (label ?: info.packageName),
                     "versionName" to (info.versionName ?: ""),
                     "versionCode" to (if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()),
                     "firstInstallTime" to info.firstInstallTime,
@@ -1178,10 +1211,12 @@ class PackageScannerPlugin(
                     "installer" to installerOf(info.packageName),
                     "isWebApp" to (webUrl != null),
                     "webUrl" to (webUrl ?: ""),
-                    "webSignal" to webAppSignal(app, info.packageName, shells)
+                    "webSignal" to webSignal
                 )
             )
         }
+        scanConfiguration = configuration
+        scanResources = resources
         return out
     }
 
@@ -1225,8 +1260,9 @@ class PackageScannerPlugin(
         app: ApplicationInfo,
         packageName: String,
         shells: Map<String, String>,
+        signal: String = webAppSignal(app, packageName, shells),
     ): String? {
-        if (webAppSignal(app, packageName, shells).isEmpty()) return null
+        if (signal.isEmpty()) return null
         val fromShell = shells[packageName]
         return if (!fromShell.isNullOrEmpty()) {
             fromShell
@@ -2418,8 +2454,7 @@ class PackageScannerPlugin(
             throw IllegalArgumentException("文件不存在")
         }
         val size = file.length()
-        val fileSha256 = fileDigest(file, "SHA-256")
-        val fileMd5 = fileDigest(file, "MD5")
+        val (fileSha256, fileMd5) = apkDigests(file)
 
         val pm = context.packageManager
         var flags = PackageManager.GET_META_DATA or
@@ -2683,17 +2718,19 @@ class PackageScannerPlugin(
         return out
     }
 
-    private fun fileDigest(file: File, algorithm: String): String {
-        val md = MessageDigest.getInstance(algorithm)
+    private fun apkDigests(file: File): Pair<String, String> {
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        val md5 = MessageDigest.getInstance("MD5")
         file.inputStream().use { input ->
             val buffer = ByteArray(1 shl 16)
             while (true) {
                 val read = input.read(buffer)
                 if (read <= 0) break
-                md.update(buffer, 0, read)
+                sha256.update(buffer, 0, read)
+                md5.update(buffer, 0, read)
             }
         }
-        return hex(md.digest(), false)
+        return hex(sha256.digest(), false) to hex(md5.digest(), false)
     }
 
     private fun hex(data: ByteArray, colon: Boolean): String {
@@ -3650,17 +3687,15 @@ class PackageScannerPlugin(
 
     private fun registerTorchCallback() {
         runCatching {
-            val manager = context.getSystemService(Context.CAMERA_SERVICE)
-                as? CameraManager ?: return
+            val manager = torchManager ?: return
             val id = torchCameraId() ?: return
-            manager.registerTorchCallback(
-                object : CameraManager.TorchCallback() {
-                    override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                        if (cameraId == id) torchOn = enabled
-                    }
-                },
-                null
-            )
+            val callback = object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (cameraId == id) torchOn = enabled
+                }
+            }
+            manager.registerTorchCallback(callback, mainHandler)
+            torchCallback = callback
         }
     }
 

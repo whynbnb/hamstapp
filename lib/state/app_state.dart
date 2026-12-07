@@ -257,6 +257,7 @@ class AppState extends ChangeNotifier {
   Map<String, AppFacts> appFacts = <String, AppFacts>{};
 
   Future<void>? _factsFuture;
+  int _factsGeneration = 0;
 
   /// Whether the fact cache has been filled at least once.
   bool get factsLoaded => appFacts.isNotEmpty;
@@ -268,19 +269,20 @@ class AppState extends ChangeNotifier {
     if (appFacts.isNotEmpty) return;
     final pending = _factsFuture;
     if (pending != null) return pending;
-    final future = _loadFacts();
+    final future = _loadFacts(_factsGeneration);
     _factsFuture = future;
     try {
       await future;
     } finally {
-      _factsFuture = null;
+      if (identical(_factsFuture, future)) _factsFuture = null;
     }
   }
 
-  Future<void> _loadFacts() async {
+  Future<void> _loadFacts(int generation) async {
     final sw = Stopwatch()..start();
     try {
       final facts = await NativeApps.appFacts();
+      if (generation != _factsGeneration) return;
       appFacts = facts;
       AppLog.instance.log(
         LogModule.apps,
@@ -514,11 +516,11 @@ class AppState extends ChangeNotifier {
     meta = await _loadMeta();
     _syncIconActivities();
     await _loadCustomIcons();
-    IconCache.instance.iconPack = iconPack;
     categories = await _loadCategories();
     snapshots = await _loadSnapshots();
     backupLists = await _loadBackupLists();
     settings = await _loadSettings();
+    IconCache.instance.iconPack = iconPack;
     final hourPick = await storage.readJson(_kWidgetHourPick);
     if (hourPick is Map) {
       _hourPick = hourPick.cast<String, dynamic>();
@@ -552,8 +554,6 @@ class AppState extends ChangeNotifier {
       final saved = (settings['last_tile_page'] as num?)?.toInt() ?? 0;
       currentTilePageIndex = saved.clamp(0, tilePages.length - 1);
     }
-    // The launcher's long-press list is rebuilt from the stored launch log.
-    unawaited(syncRecentShortcuts());
     // Tiles are independent of apps; load them and migrate legacy pins
     // (stored on AppMeta as a single `pinned` flag) into concrete tile entries.
     final firstPageId = tilePages.first.id;
@@ -635,6 +635,7 @@ class AppState extends ChangeNotifier {
     // A widget used while 囤囤 was closed: count those launches now, then
     // refresh the schedule the widget reads (the counts may change it).
     unawaited(consumeHomeWidgetLaunches());
+    unawaited(syncRecentShortcuts());
     unawaited(syncHomeWidget(force: true));
     unawaited(syncPageWidget());
     // An app updated while 囤囤 was closed: read its icon now, without a scan.
@@ -1014,25 +1015,24 @@ class AppState extends ChangeNotifier {
     if (scanning) return;
     scanning = true;
     scanError = null;
-    pendingUninstalls = <AppMeta>[];
-    // Versions, permissions and certificates can all have moved on.
-    appFacts = <String, AppFacts>{};
+    final includeSystem = includeSystemInScan;
     notifyListeners();
 
     AppLog.instance.log(
       LogModule.apps,
-      '开始扫描应用（含系统应用: $includeSystemInScan）',
+      '开始扫描应用（含系统应用: $includeSystem）',
     );
 
-    // Baseline used to detect removals: the most recent snapshot if one
-    // exists ("当前 vs 上次快照"), otherwise the previous scan result.
-    final baseline = _baseline();
+    // Comparing both the last scan and snapshot also catches apps installed
+    // and removed between snapshots.
+    final baseline = _baseline(includeSystem: includeSystem);
 
     final sw = Stopwatch()..start();
     try {
       final result = await NativeApps.getInstalledApps(
-        includeSystem: includeSystemInScan,
+        includeSystem: includeSystem,
       );
+      final inventoryMs = sw.elapsedMilliseconds;
       result.sort(
         (a, b) => a.appName.toLowerCase().compareTo(b.appName.toLowerCase()),
       );
@@ -1058,7 +1058,9 @@ class AppState extends ChangeNotifier {
       }
 
       // Detect apps that were present in the baseline but are gone now.
-      final pending = <AppMeta>[];
+      final pending = pendingUninstalls
+          .where((m) => m.isUninstalled && !current.contains(m.packageName))
+          .toList();
       for (final entry in baseline.entries) {
         final pkg = entry.key;
         if (current.contains(pkg)) continue;
@@ -1076,16 +1078,19 @@ class AppState extends ChangeNotifier {
           pending.add(m);
         }
       }
+      // Save removal records before the cache stops listing removed packages.
       pendingUninstalls = pending;
-
-      apps = result;
+      await _persistMeta();
       // Only installed apps are cached: web entries have their own store and
       // must survive a scan.
       await storage.writeJson(
         _kAppsCache,
-        installedApps.map((e) => e.toMap()).toList(),
+        result.map((e) => e.toMap()).toList(),
       );
-      await _persistMeta();
+      apps = result;
+      _factsGeneration++;
+      _factsFuture = null;
+      appFacts = <String, AppFacts>{};
       // Installs/updates may have changed which entries packages expose.
       NativeApps.clearLaunchEntryCache();
 
@@ -1095,6 +1100,7 @@ class AppState extends ChangeNotifier {
       AppLog.instance.log(
         LogModule.apps,
         '扫描完成 · ${result.length} 个应用 · ${sw.elapsedMilliseconds}ms'
+            ' · 系统读取及传输 ${inventoryMs}ms'
             '${pending.isEmpty ? '' : ' · 疑似卸载 ${pending.length} 个'}',
       );
       // Installed web apps are worth reporting explicitly: they are the only
@@ -1127,22 +1133,29 @@ class AppState extends ChangeNotifier {
       unawaited(syncRecentShortcuts());
       // Read permissions/certificates, warn about updates that added some and
       // take the automatic snapshot when it is due.
-      unawaited(_afterScanMaintenance());
+      unawaited(_afterScanMaintenance(_factsGeneration));
       // A new app list changes what the widget can offer.
       unawaited(syncHomeWidget(force: true));
     }
   }
 
-  Map<String, String> _baseline() {
+  Map<String, String> _baseline({required bool includeSystem}) {
+    final baseline = {
+      for (final a in installedApps)
+        if (includeSystem || !a.isSystem) a.packageName: a.appName,
+    };
     if (snapshots.isNotEmpty) {
       final latest = snapshots.reduce(
         (a, b) => a.createdAt >= b.createdAt ? a : b,
       );
-      if (latest.entries.isNotEmpty) {
-        return {for (final e in latest.entries) e.packageName: e.appName};
+      for (final e in latest.entries) {
+        if (e.isInstalled && !WebApp.isWebId(e.packageName) &&
+            (includeSystem || !e.isSystem)) {
+          baseline.putIfAbsent(e.packageName, () => e.appName);
+        }
       }
     }
-    return {for (final a in installedApps) a.packageName: a.appName};
+    return baseline;
   }
 
   void clearPendingUninstalls() {
@@ -3770,8 +3783,9 @@ class AppState extends ChangeNotifier {
   /// Compares what the apps ask for now with the first time they were seen, and
   /// records an alert when an update added a sensitive permission or replaced
   /// the certificate. Runs after a scan; the first scan only records a baseline.
-  Future<void> _checkUpdateAlerts() async {
+  Future<void> _checkUpdateAlerts(int generation) async {
     final raw = await storage.readJson(_kFactsBaseline);
+    if (generation != _factsGeneration) return;
     if (raw is! Map) {
       await _saveFactsBaseline();
       return;
@@ -3790,8 +3804,13 @@ class AppState extends ChangeNotifier {
       final before = baseline[a.packageName];
       if (facts == null || before == null) continue;
       final oldCode = (before['v'] as num?)?.toInt() ?? 0;
-      // Only a real update (versionCode moved) is interesting.
-      if (oldCode == 0 || oldCode == a.versionCode) continue;
+      final oldUpdate = (before['u'] as num?)?.toInt();
+      // An update can keep the same version code, including a reinstall.
+      if (oldCode == 0 ||
+          (oldCode == a.versionCode &&
+              (oldUpdate == null || oldUpdate == a.lastUpdateTime))) {
+        continue;
+      }
       final oldPerms =
           (before['p'] as List?)?.map((e) => '$e').toSet() ?? <String>{};
       final fresh = facts.permissions.toSet().difference(oldPerms);
@@ -3826,7 +3845,7 @@ class AppState extends ChangeNotifier {
       AppLog.instance.log(LogModule.apps, '更新提醒 · 新增 $added 条');
       notifyListeners();
     }
-    await _saveFactsBaseline();
+    if (generation == _factsGeneration) await _saveFactsBaseline();
   }
 
   Future<void> _saveFactsBaseline() async {
@@ -3836,6 +3855,7 @@ class AppState extends ChangeNotifier {
       if (facts == null) continue;
       out[a.packageName] = <String, dynamic>{
         'v': a.versionCode,
+        'u': a.lastUpdateTime,
         'p': facts.permissions,
         's': facts.signature,
       };
@@ -3846,12 +3866,16 @@ class AppState extends ChangeNotifier {
 
   /// Everything that needs the (lazily read) per-app facts, run after a scan:
   /// the update alerts and the automatic snapshot.
-  Future<void> _afterScanMaintenance() async {
-    if (apps.isEmpty) return;
-    await ensureAppFacts();
-    if (appFacts.isEmpty) return;
-    await _checkUpdateAlerts();
-    await _maybeAutoSnapshot();
+  Future<void> _afterScanMaintenance(int generation) async {
+    if (installedApps.isEmpty) return;
+    try {
+      await ensureAppFacts();
+      if (generation != _factsGeneration || appFacts.isEmpty) return;
+      await _checkUpdateAlerts(generation);
+      if (generation == _factsGeneration) await _maybeAutoSnapshot();
+    } catch (e) {
+      AppLog.instance.error(LogModule.apps, '扫描后检查失败 · $e');
+    }
   }
 
   /// Takes a snapshot when the interval has passed and something actually

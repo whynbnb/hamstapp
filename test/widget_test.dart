@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -12,6 +13,7 @@ import 'package:hamstapp/models/snapshot.dart';
 import 'package:hamstapp/models/snapshot_diff.dart';
 import 'package:hamstapp/models/tile.dart';
 import 'package:hamstapp/models/tile_page.dart';
+import 'package:hamstapp/models/web_app.dart';
 import 'package:hamstapp/services/icon_cache.dart';
 import 'package:hamstapp/services/remote_client.dart';
 import 'package:hamstapp/services/storage.dart';
@@ -499,6 +501,68 @@ void main() {
     final diff = SnapshotDiff.between(older, newer);
     expect(diff.removed.map((e) => e.packageName), contains('com.a'));
     expect(diff.added, isEmpty);
+  });
+
+  test('scan excludes web and filtered system entries from uninstall reports', () async {
+    const channel = MethodChannel('hamstapp/apps');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var failed = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'getInstalledApps' || failed) return null;
+      return [
+        _ai('com.kept', 'Kept').toMap(),
+      ];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final web = WebApp(id: 'web:site', name: 'Site', url: 'https://example.com');
+    final state = AppState(_MemStorage())
+      ..includeSystemInScan = false
+      ..webApps = [web]
+      ..apps = [_ai('com.kept', 'Kept'), _ai('com.removed', 'Removed')]
+      ..snapshots = [
+        Snapshot(id: 's', name: 'Before', createdAt: 1, entries: [
+          _e(web.id, '1', 1),
+          SnapshotEntry.fromMap(_e('com.system', '1', 1).toMap()..['isSystem'] = true),
+          SnapshotEntry.fromMap(_e('com.old', '1', 1).toMap()..['uninstalledAt'] = 1),
+        ]),
+      ];
+    await state.scan();
+    expect(state.pendingUninstalls.map((m) => m.packageName), ['com.removed']);
+    expect(state.apps.map((a) => a.packageName), ['com.kept', web.id]);
+
+    failed = true;
+    await state.scan();
+    expect(state.scanError, isNotNull);
+    expect(state.pendingUninstalls.map((m) => m.packageName), ['com.removed']);
+    expect(state.apps.map((a) => a.packageName), ['com.kept', web.id]);
+  });
+
+  test('an older facts request cannot overwrite the new scan facts', () async {
+    const channel = MethodChannel('hamstapp/apps');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final oldFacts = Completer<Map<String, Object>>();
+    var requests = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'appFacts':
+          if (++requests == 1) return oldFacts.future;
+          return {'com.kept': {'signature': 'new'}};
+        case 'getInstalledApps':
+          return [_ai('com.kept', 'Kept').toMap()];
+        default:
+          return null;
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final state = AppState(_MemStorage());
+    final pending = state.ensureAppFacts();
+    await state.scan();
+    await state.ensureAppFacts();
+    expect(state.appFacts['com.kept']?.signature, 'new');
+
+    oldFacts.complete({'com.kept': {'signature': 'old'}});
+    await pending;
+    expect(state.appFacts['com.kept']?.signature, 'new');
   });
 
   test('tile layout packs six per row', () {

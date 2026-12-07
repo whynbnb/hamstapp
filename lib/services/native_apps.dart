@@ -713,7 +713,7 @@ class NativeApps {
       'getInstalledApps',
       {'includeSystem': includeSystem},
     );
-    if (raw == null) return <AppInfo>[];
+    if (raw == null) throw StateError('Missing installed package list');
     return raw
         .map((e) => AppInfo.fromMap((e as Map).cast<dynamic, dynamic>()))
         .toList(growable: false);
