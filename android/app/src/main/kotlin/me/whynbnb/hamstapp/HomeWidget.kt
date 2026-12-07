@@ -990,7 +990,7 @@ class HamstappWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onDisabled(context: Context) {
-        WidgetScheduler.cancel(context)
+        WidgetScheduler.schedule(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -1088,7 +1088,10 @@ class CollectionWidgetConfigActivity : Activity() {
             AppWidgetManager.EXTRA_APPWIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID,
         ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        val provider = ComponentName(this, CollectionWidgetProvider::class.java)
+        val manager = AppWidgetManager.getInstance(this)
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID ||
+            manager?.getAppWidgetInfo(widgetId)?.provider != provider) {
             finish()
             return
         }

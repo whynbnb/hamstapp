@@ -50,7 +50,7 @@
              records the launch for 囤囤's statistics and starts the app. -->
         <receiver
             android:name=".HamstappWidgetProvider"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/widget_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -72,7 +72,7 @@
              and the source are stored natively per widget id. -->
         <receiver
             android:name=".CollectionWidgetProvider"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/collection_widget_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -97,7 +97,7 @@
              Dart pushes the page list whenever it changes. -->
         <receiver
             android:name=".PageBarWidgetProvider"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/pagebar_widget_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
