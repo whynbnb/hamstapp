@@ -1012,7 +1012,7 @@ class AppState extends ChangeNotifier {
   // ---------------------------------------------------------------- scanning
 
   Future<void> scan() async {
-    if (scanning) return;
+    if (scanning || _restoringBackup) return;
     scanning = true;
     scanError = null;
     final includeSystem = includeSystemInScan;
@@ -1745,7 +1745,7 @@ class AppState extends ChangeNotifier {
   /// entries are unaffected), so the list does not empty now; the next start
   /// rescans and rebuilds the file.
   Future<void> clearScanCache() async {
-    Storage.deleteFile(_kAppsCache);
+    await Storage.deleteFile(_kAppsCache);
     AppLog.instance.log(LogModule.apps, '存储 · 已清理应用扫描缓存');
   }
 
@@ -4091,6 +4091,7 @@ class AppState extends ChangeNotifier {
   // ---------------------------------------------------------------- backup
 
   static const int backupVersion = 1;
+  bool _restoringBackup = false;
 
   /// Full data package: meta, categories, snapshots, backup lists, tiles,
   /// tile pages, app cache and settings.
@@ -4136,6 +4137,9 @@ class AppState extends ChangeNotifier {
   /// All-or-nothing: the whole package is parsed and validated before any
   /// existing data is touched, so a malformed package cannot partially apply.
   Future<void> importPackage(Map<String, dynamic> pkg) async {
+    if (_restoringBackup || scanning) {
+      throw StateError(AppStrings.current.t('正在扫描或恢复数据，请稍后重试'));
+    }
     if (pkg['app'] != 'hamstapp') {
       throw FormatException(AppStrings.current.t('不是囤囤的数据包'));
     }
@@ -4157,6 +4161,20 @@ class AppState extends ChangeNotifier {
     final newSettings = _parseSettings(d['settings']);
     final newLaunchLog = _parseLaunchLog(d['launch_log']);
     final newIcons = IconCache.decode(d['icons']);
+    final newCustomIcons = CustomIcons.fromBase64(d['custom_icons']);
+    final newInstalledApps = newApps
+        .where((a) => !a.isWebEntry && !WebApp.isWebId(a.packageName))
+        .toList();
+    final cutoff = DateTime.now().subtract(_kLaunchLogMaxAge).millisecondsSinceEpoch;
+    newLaunchLog.removeWhere((e) => e.at < cutoff);
+    if (newLaunchLog.length > _kLaunchLogCap) {
+      newLaunchLog.removeRange(0, newLaunchLog.length - _kLaunchLogCap);
+    }
+    // Don't carry the exporter's position memory into this device.
+    newSettings.remove('last_home_index');
+    newSettings.remove('last_launch_tab');
+    newSettings.remove('last_tile_page');
+    final showStatusBar = newSettings['show_system_status_bar'] as bool? ?? true;
 
     if (newPages.isEmpty) {
       newPages = [
@@ -4176,7 +4194,26 @@ class AppState extends ChangeNotifier {
       m.pinned = tiledPackages.contains(m.packageName);
     }
 
-    // Commit (all parsed successfully).
+    _restoringBackup = true;
+    try {
+      await Storage.replaceAll(storage, {
+        _kMeta: newMeta.map((k, v) => MapEntry(k, v.toMap())),
+        _kCategories: newCategories.map((c) => c.toMap()).toList(),
+        _kSnapshots: newSnapshots.map((s) => s.toMap()).toList(),
+        _kBackupLists: newBackupLists.map((b) => b.toMap()).toList(),
+        _kTiles: newTiles.map((t) => t.toMap()).toList(),
+        _kTilePages: newPages.map((p) => p.toMap()).toList(),
+        _kAppsCache: newInstalledApps.map((a) => a.toMap()).toList(),
+        _kWebApps: newWebApps.map((w) => w.toMap()).toList(),
+        _kSettings: newSettings,
+        _kLaunchLog: newLaunchLog.map((e) => e.toMap()).toList(),
+        _kIcons: newIcons.map((k, v) => MapEntry(k, base64Encode(v))),
+        _kCustomIcons: newCustomIcons.map((k, v) => MapEntry(k, base64Encode(v))),
+      });
+    } finally {
+      _restoringBackup = false;
+    }
+
     meta = newMeta;
     categories = newCategories;
     snapshots = newSnapshots;
@@ -4184,26 +4221,20 @@ class AppState extends ChangeNotifier {
     tiles = newTiles;
     tilePages = newPages;
     webApps = newWebApps;
-    apps = newApps
-        .where((a) => !a.isWebEntry && !WebApp.isWebId(a.packageName))
-        .toList();
+    apps = newInstalledApps;
     settings = newSettings;
     launchLog = newLaunchLog;
     IconCache.instance.replaceAll(newIcons);
-    CustomIcons.instance.replaceAll(CustomIcons.fromBase64(d['custom_icons']));
+    CustomIcons.instance.replaceAll(newCustomIcons);
     _syncIconActivities();
-    _pruneLaunchLog();
-    // Don't carry the exporter's position memory into this device.
-    settings.remove('last_home_index');
-    settings.remove('last_launch_tab');
-    settings.remove('last_tile_page');
     pendingUninstalls = <AppMeta>[];
     currentTilePageIndex = 0;
     tileEditMode = false;
     query = '';
-    await _persistAll();
-    await applyStatusBarVisibility(showSystemStatusBar);
+    await applyStatusBarVisibility(showStatusBar);
     notifyListeners();
+    unawaited(syncHomeWidget(force: true));
+    unawaited(syncPageWidget());
   }
 
   List<WebApp> _backupWebApps(Map<String, dynamic> data, List<AppInfo> apps) {

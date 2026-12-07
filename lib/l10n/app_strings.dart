@@ -685,8 +685,8 @@ const Map<String, String> _en = <String, String>{
   '已导出数据包': 'Data exported',
   '导出失败：{error}': 'Export failed: {error}',
   '导入完成': 'Import complete',
-  '导入失败：{error}（本地数据未改动）':
-      'Import failed: {error} (local data unchanged)',
+  '导入失败：{error}': 'Import failed: {error}',
+  '正在扫描或恢复数据，请稍后重试': 'A scan or restore is running. Try again shortly.',
   '这不是囤囤导出的数据包': 'This is not a Hamstapp data file',
   '不是囤囤的数据包': 'Not a Hamstapp data file',
   '数据包缺少 data 内容': 'The data file is missing its "data" section',

@@ -79,7 +79,7 @@ Future<void> importData(BuildContext context, AppState state) async {
         SnackBar(
           content: Text(
             AppStrings.current.t(
-              '导入失败：{error}（本地数据未改动）',
+              '导入失败：{error}',
               {'error': e},
             ),
           ),

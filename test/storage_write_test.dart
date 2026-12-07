@@ -53,4 +53,25 @@ void main() {
     await storage.writeJson('bad', {'ok': true});
     expect(await storage.readJson('bad'), {'ok': true});
   });
+
+  test('restore switches all files together and later writes follow it', () async {
+    final storage = Storage.at(dir);
+    await storage.writeJson('meta', {'old': true});
+    await storage.writeJson('categories', ['old']);
+    final cyclic = <String, dynamic>{};
+    cyclic['self'] = cyclic;
+    await expectLater(
+      Storage.replaceAll(storage, {'meta': {'new': true}, 'categories': cyclic}),
+      throwsA(isA<JsonUnsupportedObjectError>()),
+    );
+    expect(await Storage.at(dir).readJson('meta'), {'old': true});
+    expect(await Storage.at(dir).readJson('categories'), ['old']);
+
+    final restore = Storage.replaceAll(storage, {'meta': {}, 'categories': []});
+    final save = storage.writeJson('meta', {'afterRestore': true});
+    await Future.wait([restore, save]);
+    final reopened = Storage.at(dir);
+    expect(await reopened.readJson('meta'), {'afterRestore': true});
+    expect(await reopened.readJson('categories'), isEmpty);
+  });
 }
