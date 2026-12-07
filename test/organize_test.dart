@@ -267,15 +267,19 @@ void main() {
       expect(state.autoSnapshotDays, 90);
     });
 
-    test('changing the icon pack clears the icon cache', () async {
+    test('changing the icon pack keeps web entry icons', () async {
       IconCache.instance.put('com.a', tinyPng);
       final state = stateWith();
+      await state.addWebApp(url: 'https://example.com', iconBytes: tinyPng);
+      final webId = state.webApps.single.id;
       await state.setIconPack('com.pack');
       expect(state.iconPack, 'com.pack');
-      expect(IconCache.instance.length, 0);
+      expect(IconCache.instance['com.a'], isNull);
+      expect(IconCache.instance[webId], tinyPng);
       expect(IconCache.instance.iconPack, 'com.pack');
       await state.setIconPack('');
       expect(IconCache.instance.iconPack, '');
+      expect(IconCache.instance[webId], tinyPng);
     });
   });
 

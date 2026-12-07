@@ -1814,11 +1814,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<int> _runIconRefresh() async {
-    // Web entries are not installed apps, so their icons are never refetched
-    // — read them out *before* the sweep clears the cache, or they are lost
-    // until the next background re-read.
-    final webIcons = _webEntryIcons();
-    IconCache.instance.clearSilent();
+    final pack = IconCache.instance.iconPack;
     // The native side holds decoded icons for the app's lifetime; drop its
     // copy too, or the sweep reads back the very bytes it is replacing.
     await NativeApps.clearIconCache();
@@ -1833,8 +1829,10 @@ class AppState extends ChangeNotifier {
           a.packageName,
           size: IconCache.fetchSize,
           activity: activity.isEmpty ? null : activity,
+          iconPack: pack,
           refresh: true,
         );
+        if (pack != IconCache.instance.iconPack) return 0;
         if (bytes != null && bytes.isNotEmpty) {
           next[IconCache.instance.slotFor(a.packageName)] = bytes;
           stamps[a.packageName] = a.lastUpdateTime;
@@ -1844,7 +1842,8 @@ class AppState extends ChangeNotifier {
       }
     }
     // Put the hand-added web entries' icons back on top of the fresh map.
-    next.addAll(webIcons);
+    if (pack != IconCache.instance.iconPack) return 0;
+    next.addAll(_webEntryIcons());
     IconCache.instance.replaceAll(next);
     _iconStamps = stamps;
     await _persistIcons();
@@ -1857,6 +1856,7 @@ class AppState extends ChangeNotifier {
     Map<String, int>? systemStamps,
     List<AppInfo>? only,
   }) async {
+    final pack = IconCache.instance.iconPack;
     final due = only ?? <AppInfo>[];
     var stampsChanged = false;
     if (only == null) {
@@ -1892,8 +1892,10 @@ class AppState extends ChangeNotifier {
           a.packageName,
           size: IconCache.fetchSize,
           activity: activity.isEmpty ? null : activity,
+          iconPack: pack,
           refresh: true,
         );
+        if (pack != IconCache.instance.iconPack) return count;
         if (bytes == null || bytes.isEmpty) continue;
         IconCache.instance.put(
           IconCache.instance.slotFor(a.packageName),
@@ -1926,6 +1928,7 @@ class AppState extends ChangeNotifier {
   /// through [IconCache]'s notification.
   Future<bool> refreshAppIcon(String packageName) async {
     final app = appByPackage(packageName);
+    final pack = IconCache.instance.iconPack;
     Uint8List? bytes;
     try {
       final activity = IconCache.instance.activityFor(packageName);
@@ -1933,13 +1936,14 @@ class AppState extends ChangeNotifier {
         packageName,
         size: IconCache.fetchSize,
         activity: activity.isEmpty ? null : activity,
+        iconPack: pack,
         refresh: true,
       );
     } catch (_) {
       bytes = null;
     }
     final label = app?.appName ?? packageName;
-    if (bytes == null || bytes.isEmpty) {
+    if (bytes == null || bytes.isEmpty || pack != IconCache.instance.iconPack) {
       AppLog.instance.log(LogModule.apps, '图标 · 刷新失败 · $label');
       return false;
     }
@@ -3696,8 +3700,10 @@ class AppState extends ChangeNotifier {
     if (iconPack == value) return;
     settings['icon_pack'] = value;
     await _persistSettings();
-    // Every cached picture now means something else.
-    IconCache.instance.setIconPack(value);
+    IconCache.instance.setIconPack(
+      value,
+      keepSlots: webApps.map((entry) => entry.id).toSet(),
+    );
     await _persistIcons();
     notifyListeners();
   }

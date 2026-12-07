@@ -25,16 +25,14 @@ class IconCache extends ChangeNotifier {
 
   /// The icon pack the user chose (a package name), or '' for the launcher
   /// icons. Leaf widgets read it when they fetch a missing icon; changing it
-  /// clears the cache, because every key now means a different picture.
+  /// invalidates Android icons; web entry icons do not come from icon packs.
   String iconPack = '';
 
-  void setIconPack(String pack) {
+  void setIconPack(String pack, {required Set<String> keepSlots}) {
     if (iconPack == pack) return;
     iconPack = pack;
-    _bytes.clear();
-    _dirty = true;
+    _bytes.removeWhere((slot, _) => !keepSlots.contains(slot));
     notifyListeners();
-    onDirty?.call();
   }
 
   /// Which launcher entry's icon to show per package, when the user pinned one
@@ -156,15 +154,6 @@ class IconCache extends ChangeNotifier {
       ..clear()
       ..addAll(next);
     notifyListeners();
-  }
-
-  /// Drop the contents without notifying (callers notify via [replaceAll] once
-  /// the replacement is ready, so icons never flash a placeholder in between).
-  void clearSilent() {
-    _persistTimer?.cancel();
-    _persistTimer = null;
-    _dirty = false;
-    _bytes.clear();
   }
 
   /// JSON-safe view (base64) for persistence / export.
