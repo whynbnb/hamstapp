@@ -14,6 +14,8 @@ class AppListTile extends StatelessWidget {
     required this.app,
     required this.state,
     this.onTap,
+    this.onLongPress,
+    this.selected,
     this.trailing,
     this.showCategories = true,
     this.showSortFact = false,
@@ -22,6 +24,8 @@ class AppListTile extends StatelessWidget {
   final AppInfo app;
   final AppState state;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final bool? selected;
   final Widget? trailing;
   final bool showCategories;
 
@@ -66,6 +70,8 @@ class AppListTile extends StatelessWidget {
 
     return ListTile(
       onTap: onTap,
+      onLongPress: onLongPress,
+      selected: selected ?? false,
       leading: AppIcon(
         packageName: app.packageName,
         label: name,
@@ -138,7 +144,9 @@ class AppListTile extends StatelessWidget {
             ),
         ],
       ),
-      trailing: trailing ?? _defaultTrailing(context),
+      trailing: selected == null
+          ? trailing ?? _defaultTrailing(context)
+          : Icon(selected! ? Icons.check_circle : Icons.radio_button_unchecked),
     );
   }
 

@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/app_info.dart';
 import '../models/category.dart';
 import '../models/tile.dart';
 import '../state/app_state.dart';
 import '../utils/actions.dart';
 import '../utils/search.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/app_batch_actions.dart';
 import '../widgets/app_icon_tile.dart';
 import '../widgets/app_sort_button.dart';
 import '../widgets/category_editor.dart';
@@ -282,7 +284,7 @@ class _SortBar extends StatelessWidget {
 
 /// Apps inside a single category. Tap launches, long-press opens details, and
 /// the AppBar "+" opens a searchable picker to add more apps to the category.
-class CategoryAppsScreen extends StatelessWidget {
+class CategoryAppsScreen extends StatefulWidget {
   const CategoryAppsScreen({
     super.key,
     required this.state,
@@ -293,8 +295,20 @@ class CategoryAppsScreen extends StatelessWidget {
   final AppCategory category;
 
   @override
+  State<CategoryAppsScreen> createState() => _CategoryAppsScreenState();
+}
+
+class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
+  final Set<String> _batch = {};
+
+  void _toggle(String packageName) => setState(() {
+    if (!_batch.add(packageName)) _batch.remove(packageName);
+  });
+
+  @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final category = widget.category;
     final apps = s.sortApps(
       s.apps.where(
         (a) => s.metaFor(a.packageName).categoryIds.contains(category.id),
@@ -303,6 +317,15 @@ class CategoryAppsScreen extends StatelessWidget {
       s.categoryAppsSortAscending(category.id),
     );
     final view = s.categoryAppsView(category.id);
+    _batch.retainAll(apps.map((a) => a.packageName));
+    final selected = _batch;
+    final selecting = selected.isNotEmpty;
+    void openDetails(AppInfo app) => Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => AppDetailScreen(packageName: app.packageName),
+      ),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -336,6 +359,14 @@ class CategoryAppsScreen extends StatelessWidget {
           ),
         ],
       ),
+      bottomNavigationBar: selecting ? SafeArea(
+        child: AppBatchActions(
+          state: s,
+          packages: selected,
+          selectAll: () => setState(() => _batch.addAll(apps.map((a) => a.packageName))),
+          clear: () => setState(_batch.clear),
+        ),
+      ) : null,
       body: apps.isEmpty
           ? Center(
               child: Padding(
@@ -359,26 +390,40 @@ class CategoryAppsScreen extends StatelessWidget {
               itemCount: apps.length,
               itemBuilder: (context, i) {
                 final app = apps[i];
-                final name = state.displayNameFor(app.packageName);
-                return AppIconTile(
+                 final name = s.displayNameFor(app.packageName);
+                 final tile = AppIconTile(
                   packageName: app.packageName,
                   label: name,
-                  onTap: () => launchApp(context, app.packageName),
-                  onLongPress: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          AppDetailScreen(packageName: app.packageName),
-                    ),
-                  ),
-                );
+                   onTap: selecting ? () => _toggle(app.packageName) : () => launchApp(context, app.packageName),
+                   onLongPress: () => _toggle(app.packageName),
+                 );
+                  return Stack(
+                    children: [
+                      Positioned.fill(child: tile),
+                      Positioned(
+                        right: 0,
+                        top: 0,
+                        child: selecting
+                            ? IgnorePointer(child: Icon(selected.contains(app.packageName)
+                                ? Icons.check_circle : Icons.radio_button_unchecked))
+                            : IconButton(
+                                tooltip: context.strings.t('应用详情'),
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                icon: const Icon(Icons.more_horiz, size: 18),
+                                onPressed: () => openDetails(app),
+                              ),
+                      ),
+                    ],
+                  );
               },
             )
           : ListView.builder(
               itemCount: apps.length,
               itemBuilder: (context, i) {
                 final app = apps[i];
-                final name = state.displayNameFor(app.packageName);
+                 final name = s.displayNameFor(app.packageName);
                 return ListTile(
                   leading: AppIcon(
                     packageName: app.packageName,
@@ -390,7 +435,9 @@ class CategoryAppsScreen extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: Row(
+                   selected: selected.contains(app.packageName),
+                   trailing: selecting ? Icon(selected.contains(app.packageName)
+                       ? Icons.check_circle : Icons.radio_button_unchecked) : Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
@@ -405,13 +452,7 @@ class CategoryAppsScreen extends StatelessWidget {
                         tooltip: context.strings.t('更多'),
                         onSelected: (v) {
                           if (v == 'detail') {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) =>
-                                    AppDetailScreen(packageName: app.packageName),
-                              ),
-                            );
+                             openDetails(app);
                           } else if (v == 'remove') {
                             final ids = List<String>.from(
                               s.metaFor(app.packageName).categoryIds,
@@ -432,14 +473,8 @@ class CategoryAppsScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                  onTap: () => launchApp(context, app.packageName),
-                  onLongPress: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          AppDetailScreen(packageName: app.packageName),
-                    ),
-                  ),
+                   onTap: selecting ? () => _toggle(app.packageName) : () => launchApp(context, app.packageName),
+                   onLongPress: () => _toggle(app.packageName),
                 );
               },
             ),

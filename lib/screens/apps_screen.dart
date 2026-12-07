@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../l10n/app_strings.dart';
 import '../models/app_info.dart';
 import '../state/app_state.dart';
+import '../widgets/app_batch_actions.dart';
 import '../widgets/app_tile.dart';
 import '../widgets/collapsed_nav.dart';
 import '../widgets/uninstall_reason.dart';
@@ -33,6 +34,14 @@ class _AppsScreenState extends State<AppsScreen> {
 
   /// The app shown in the wide-screen side pane.
   String? _selectedPackage;
+  final Set<String> _batch = {};
+
+  void _toggleSelection(AppInfo app) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      if (!_batch.add(app.packageName)) _batch.remove(app.packageName);
+    });
+  }
 
   @override
   void initState() {
@@ -65,6 +74,17 @@ class _AppsScreenState extends State<AppsScreen> {
     final state = context.watch<AppState>();
     final showUninstalled = state.filter == AppFilter.uninstalled;
     final apps = state.visibleApps;
+    final results = showUninstalled ? const <AppInfo>[] : apps;
+    if (_batch.isNotEmpty) _batch.retainAll(results.map((a) => a.packageName));
+    final selected = _batch;
+    Widget row(BuildContext context, AppInfo app, VoidCallback? onTap) => _appTile(
+      context,
+      state,
+      app,
+      onTap: selected.isEmpty ? onTap : () => _toggleSelection(app),
+      onLongPress: () => _toggleSelection(app),
+      selected: selected.isEmpty ? null : selected.contains(app.packageName),
+    );
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -128,9 +148,18 @@ class _AppsScreenState extends State<AppsScreen> {
       ),
       body: Column(
         children: [
-          _SearchBar(state: state),
-          _ActiveConditions(state: state),
-          if (state.hasPermissionAlerts) _UpdateAlertBanner(state: state),
+          if (selected.isNotEmpty)
+            AppBatchActions(
+              state: state,
+              packages: selected,
+              selectAll: () => setState(() => _batch.addAll(results.map((a) => a.packageName))),
+              clear: () => setState(_batch.clear),
+            )
+          else ...[
+            _SearchBar(state: state),
+            _ActiveConditions(state: state),
+            if (state.hasPermissionAlerts) _UpdateAlertBanner(state: state),
+          ],
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -146,28 +175,27 @@ class _AppsScreenState extends State<AppsScreen> {
                       : showUninstalled
                       ? _UninstalledList(state: state)
                       : state.filter == AppFilter.hidden
-                      ? _HiddenList(
-                          state: state,
-                          onSelect: wide ? select : null,
+                       ? _HiddenList(
+                           apps: results,
+                           row: (context, app) => row(context, app, wide ? () => select(app) : null),
                         )
                       : apps.isEmpty
                       ? _EmptyView(state: state)
                       : state.groupMode != AppGroupMode.none &&
                             state.query.trim().isEmpty
-                      ? _GroupedAppList(
-                          state: state,
-                          onSelect: wide ? select : null,
+                       ? _GroupedAppList(
+                           state: state,
+                           row: (context, app) => row(context, app, wide ? () => select(app) : null),
                         )
                       : ListView.builder(
                           physics: const AlwaysScrollableScrollPhysics(),
                           keyboardDismissBehavior:
                               ScrollViewKeyboardDismissBehavior.onDrag,
                           itemCount: apps.length,
-                          itemBuilder: (context, i) => _appTile(
-                            context,
-                            state,
-                            apps[i],
-                            onTap: wide ? () => select(apps[i]) : null,
+                           itemBuilder: (context, i) => row(
+                             context,
+                             apps[i],
+                             wide ? () => select(apps[i]) : null,
                           ),
                         ),
                 );
@@ -251,13 +279,12 @@ class _UpdateAlertBanner extends StatelessWidget {
 
 /// The hidden apps, with a note about what hiding does and does not do.
 class _HiddenList extends StatelessWidget {
-  const _HiddenList({required this.state, this.onSelect});
-  final AppState state;
-  final ValueChanged<AppInfo>? onSelect;
+  const _HiddenList({required this.apps, required this.row});
+  final List<AppInfo> apps;
+  final Widget Function(BuildContext, AppInfo) row;
 
   @override
   Widget build(BuildContext context) {
-    final apps = state.hiddenApps;
     if (apps.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -292,13 +319,7 @@ class _HiddenList extends StatelessWidget {
             ),
           );
         }
-        final app = apps[i - 1];
-        return _appTile(
-          context,
-          state,
-          app,
-          onTap: onSelect == null ? null : () => onSelect!(app),
-        );
+        return row(context, apps[i - 1]);
       },
     );
   }
@@ -358,11 +379,15 @@ Widget _appTile(
   AppState state,
   AppInfo app, {
   VoidCallback? onTap,
+  VoidCallback? onLongPress,
+  bool? selected,
 }) {
   return AppListTile(
     app: app,
     state: state,
     showSortFact: true,
+    onLongPress: onLongPress,
+    selected: selected,
     onTap:
         onTap ??
         () {
@@ -383,12 +408,10 @@ Widget _appTile(
 /// past. Grouping is off while searching: results are ranked by relevance, and
 /// cutting them into sections would hide that order.
 class _GroupedAppList extends StatelessWidget {
-  const _GroupedAppList({required this.state, this.onSelect});
+  const _GroupedAppList({required this.state, required this.row});
   final AppState state;
 
-  /// Set on wide screens: tapping a row fills the side pane instead of pushing
-  /// a page.
-  final ValueChanged<AppInfo>? onSelect;
+  final Widget Function(BuildContext, AppInfo) row;
 
   @override
   Widget build(BuildContext context) {
@@ -410,12 +433,7 @@ class _GroupedAppList extends StatelessWidget {
           ),
           SliverList.builder(
             itemCount: group.apps.length,
-            itemBuilder: (context, i) => _appTile(
-              context,
-              state,
-              group.apps[i],
-              onTap: onSelect == null ? null : () => onSelect!(group.apps[i]),
-            ),
+            itemBuilder: (context, i) => row(context, group.apps[i]),
           ),
         ],
         const SliverToBoxAdapter(child: SizedBox(height: 24)),

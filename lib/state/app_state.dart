@@ -1199,6 +1199,81 @@ class AppState extends ChangeNotifier {
     unawaited(syncHomeWidget(force: true));
   }
 
+  /// Applies one organization action and returns an undo for entries it changed.
+  Future<({int count, Future<void> Function() undo})> organizeApps(
+    Set<String> packages, {
+    String? categoryId,
+    String? backupListId,
+    bool? favorite,
+    bool? hidden,
+  }) async {
+    if ([categoryId, backupListId, favorite, hidden].nonNulls.length != 1) {
+      throw ArgumentError('Expected one organization action');
+    }
+    final list = backupLists.where((b) => b.id == backupListId).firstOrNull;
+    final validCategory = categoryId != null && categoryById(categoryId) != null;
+    final changes = <String, AppMeta>{};
+    final members = list?.packageNames.toSet();
+    if (backupListId == null || list != null) {
+      for (final pkg in packages) {
+        if (appByPackage(pkg) == null) continue;
+        final m = metaFor(pkg);
+        if (members != null
+            ? members.add(pkg)
+            : (validCategory && !m.categoryIds.contains(categoryId)) ||
+                (favorite != null && m.favorite != favorite) ||
+                (hidden != null && m.hidden != hidden)) {
+          changes[pkg] = m;
+        }
+      }
+    }
+
+    Future<void> save() async {
+      if (list != null) {
+        list.updatedAt = DateTime.now().millisecondsSinceEpoch;
+        await _persistBackupLists();
+      } else {
+        await _persistMeta();
+        _scheduleCollectionWidgetSync();
+      }
+      notifyListeners();
+    }
+
+    void apply({required bool undo}) {
+      if (list != null) {
+        list.packageNames = undo
+            ? list.packageNames.where((p) => !changes.containsKey(p)).toList()
+            : members!.toList();
+        return;
+      }
+      for (final m in changes.values) {
+        if (!identical(meta[m.packageName], m)) continue;
+        if (validCategory) {
+          m.categoryIds = undo
+              ? m.categoryIds.where((id) => id != categoryId).toList()
+              : [...m.categoryIds, categoryId];
+        }
+        if (favorite != null) m.favorite = undo ? !favorite : favorite;
+        if (hidden != null) m.hidden = undo ? !hidden : hidden;
+      }
+    }
+
+    if (changes.isNotEmpty) {
+      apply(undo: false);
+      try {
+        await save();
+      } catch (_) {
+        apply(undo: true);
+        rethrow;
+      }
+    }
+    return (count: changes.length, undo: () async {
+      if (changes.isEmpty || (list != null && !backupLists.contains(list))) return;
+      apply(undo: true);
+      await save();
+    });
+  }
+
   // ---------------------------------------------------------------- meta
 
   AppMeta metaFor(String packageName) {

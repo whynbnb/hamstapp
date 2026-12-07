@@ -1195,6 +1195,21 @@ void main() {
     expect(fresh.remoteSource.anonymous, isFalse);
   });
 
+  test('batch organization only undoes newly added memberships', () async {
+    final state = AppState(_MemStorage())
+      ..apps = [_ai('com.a', 'A'), _ai('com.b', 'B')];
+    final category = await state.addCategory('Tools');
+    await state.updateMeta('com.a', categoryIds: [category.id]);
+    final result = await state.organizeApps({'com.a', 'com.b'}, categoryId: category.id);
+    expect(result.count, 1);
+    expect(state.metaFor('com.b').categoryIds, [category.id]);
+    await state.updateMeta('com.b', note: 'Keep this');
+    await result.undo();
+    expect(state.metaFor('com.a').categoryIds, [category.id]);
+    expect(state.metaFor('com.b').categoryIds, isEmpty);
+    expect(state.metaFor('com.b').note, 'Keep this');
+  });
+
   test('editing the sync server rotates its cache identity', () async {
     final state = AppState(_MemStorage());
     final source = await state.addSyncSource(RemoteSource(
