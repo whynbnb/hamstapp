@@ -73,6 +73,7 @@ class _AppFinderScreenState extends State<AppFinderScreen> {
       _categoryId = null;
       _sort = AppSort.name;
       _ascending = true;
+      _group = AppGroupMode.none;
     });
   }
 
@@ -94,6 +95,32 @@ class _AppFinderScreenState extends State<AppFinderScreen> {
     if (leave) Navigator.of(context).pop();
   }
 
+  Future<void> _save() async {
+    final s = context.strings;
+    var name = '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.t('保存当前筛选')),
+        content: TextField(
+          autofocus: true,
+          onChanged: (value) => name = value.trim(),
+          onSubmitted: (_) => Navigator.pop(ctx, name),
+          decoration: InputDecoration(labelText: s.t('名称')),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.t('取消'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, name), child: Text(s.t('保存'))),
+        ],
+      ),
+    );
+    if (result == null || result.isEmpty || !mounted) return;
+    await _state.saveAppFilter(
+      name: result, query: _query, scope: _scope, filter: _filter,
+      categoryId: _categoryId, sort: _sort, ascending: _ascending, group: _group,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -104,6 +131,11 @@ class _AppFinderScreenState extends State<AppFinderScreen> {
       appBar: AppBar(
         title: Text(s.t('高级搜索')),
         actions: [
+          IconButton(
+            tooltip: s.t('保存当前筛选'),
+            icon: const Icon(Icons.bookmark_add_outlined),
+            onPressed: _save,
+          ),
           IconButton(
             tooltip: s.t('筛选语法'),
             icon: const Icon(Icons.help_outline),
@@ -407,6 +439,49 @@ class _AppFinderScreenState extends State<AppFinderScreen> {
       ),
     ),
   );
+}
+
+/// Opens saved conditions directly on the application list.
+Future<void> showSavedAppFilters(BuildContext context, AppState state) async {
+  final selected = await showModalBottomSheet<Map<String, dynamic>>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.5,
+      builder: (ctx, controller) => ListenableBuilder(
+        listenable: state,
+        builder: (ctx, _) {
+          final s = ctx.strings;
+          final saved = state.savedAppFilters;
+          return ListView.builder(
+            controller: controller,
+            itemCount: saved.length + 1,
+            itemBuilder: (ctx, i) {
+              if (i == 0) {
+                return ListTile(
+                  title: Text(s.t('常用筛选')),
+                  subtitle: saved.isEmpty ? Text(s.t('在高级搜索中保存一组筛选条件')) : null,
+                );
+              }
+              final preset = saved[i - 1];
+              return ListTile(
+                leading: const Icon(Icons.bookmark_outline),
+                title: Text(preset['name'] as String),
+                onTap: () => Navigator.pop(ctx, preset),
+                trailing: IconButton(
+                  tooltip: s.t('删除'),
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => state.deleteAppFilter(preset['id'] as String),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    ),
+  );
+  if (selected != null) await state.applySavedAppFilter(selected);
 }
 
 /// Label for one of the app-list state filters, used by the finder page and by

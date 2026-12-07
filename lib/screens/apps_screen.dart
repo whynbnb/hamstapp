@@ -636,6 +636,12 @@ class _SearchBarState extends State<_SearchBar> {
                 ),
               ),
               const SizedBox(width: 4),
+              if (state.savedAppFilters.isNotEmpty)
+                IconButton(
+                  tooltip: s.t('常用筛选'),
+                  icon: const Icon(Icons.bookmarks_outlined),
+                  onPressed: () => showSavedAppFilters(context, state),
+                ),
               TextButton.icon(
                 onPressed: () => Navigator.push(
                   context,

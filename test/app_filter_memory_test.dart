@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hamstapp/services/icon_cache.dart';
 import 'package:hamstapp/services/storage.dart';
 import 'package:hamstapp/state/app_state.dart';
+import 'package:hamstapp/utils/app_grouping.dart';
 
 class _MemStorage implements Storage {
   final Map<String, dynamic> _data = <String, dynamic>{};
@@ -16,6 +17,27 @@ class _MemStorage implements Storage {
 }
 
 void main() {
+  test('named filters round-trip separately from the last active filter', () async {
+    final storage = _MemStorage();
+    final state = AppState(storage);
+    await state.saveAppFilter(
+      name: ' Large favorites ', query: ' size:>100mb ',
+      scope: AppScope.user, filter: AppFilter.favorite, categoryId: 'deleted',
+      sort: AppSort.size, ascending: false, group: AppGroupMode.initial,
+    );
+    expect(state.query, isEmpty);
+    final restored = AppState(storage)
+      ..settings = (await storage.readJson('settings') as Map).cast<String, dynamic>();
+    await restored.applySavedAppFilter(restored.savedAppFilters.single);
+    expect(restored.query, 'size:>100mb');
+    expect(restored.scope, AppScope.user);
+    expect(restored.filter, AppFilter.favorite);
+    expect(restored.filterCategoryId, isNull);
+    expect(restored.sort, AppSort.size);
+    expect(restored.sortAscending, isFalse);
+    expect(restored.groupMode, AppGroupMode.initial);
+  });
+
   test('remembers the filter and sort by default', () async {
     final storage = _MemStorage();
     final state = AppState(storage)..initialized = true;

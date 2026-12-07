@@ -471,6 +471,56 @@ class AppState extends ChangeNotifier {
     refresh();
   }
 
+  List<Map<String, dynamic>> get savedAppFilters =>
+      (settings['saved_app_filters'] as List?)
+          ?.whereType<Map>()
+          .map((m) => m.cast<String, dynamic>())
+          .where((m) => m['id'] is String && m['name'] is String)
+          .toList() ?? [];
+
+  Future<void> saveAppFilter({
+    required String name,
+    required String query,
+    required AppScope scope,
+    required AppFilter filter,
+    required String? categoryId,
+    required AppSort sort,
+    required bool ascending,
+    required AppGroupMode group,
+  }) async {
+    if (name.trim().isEmpty) return;
+    settings['saved_app_filters'] = [
+      ...savedAppFilters,
+      {
+        'id': _newId(), 'name': name.trim(), 'query': query.trim(),
+        'scope': scope.name, 'filter': filter.name, 'category': categoryId,
+        'sort': sort.name, 'ascending': ascending, 'group': group.name,
+      },
+    ];
+    await _persistSettings();
+    notifyListeners();
+  }
+
+  Future<void> deleteAppFilter(String id) async {
+    settings['saved_app_filters'] = savedAppFilters.where((m) => m['id'] != id).toList();
+    await _persistSettings();
+    notifyListeners();
+  }
+
+  Future<void> applySavedAppFilter(Map<String, dynamic> saved) {
+    final category = saved['category'];
+    final order = _enumByName(AppSort.values, saved['sort']) ?? AppSort.name;
+    return applyAppFilters(
+      query: saved['query'] is String ? saved['query'] as String : '',
+      scope: _enumByName(AppScope.values, saved['scope']) ?? AppScope.all,
+      filter: _enumByName(AppFilter.values, saved['filter']) ?? AppFilter.all,
+      filterCategoryId: category is String && categoryById(category) != null ? category : null,
+      sort: order,
+      sortAscending: saved['ascending'] is bool ? saved['ascending'] as bool : _defaultAscending(order),
+      group: _enumByName(AppGroupMode.values, saved['group']) ?? AppGroupMode.none,
+    );
+  }
+
   /// Applies a whole set of list conditions at once — what the 搜索与筛选 page
   /// collects — with a single settings write instead of one per field.
   Future<void> applyAppFilters({
