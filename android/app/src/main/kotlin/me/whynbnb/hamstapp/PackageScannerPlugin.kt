@@ -81,7 +81,6 @@ import java.security.cert.X509Certificate
 import java.util.Locale
 import java.util.Properties
 import java.util.concurrent.Executors
-import java.util.zip.ZipFile
 
 /**
  * Native bridge that scans installed packages on a background thread.
@@ -602,13 +601,14 @@ class PackageScannerPlugin(
             }
             "analyzeApk" -> {
                 val path = call.argument<String>("path")
+                val detailed = call.argument<Boolean>("detailed") == true
                 if (path.isNullOrEmpty()) {
                     result.error("BAD_ARGS", "path is required", null)
                     return
                 }
                 executor.execute {
                     try {
-                        val info = analyzeApk(path)
+                        val info = analyzeApk(path, detailed)
                         mainHandler.post { result.success(info) }
                     } catch (t: Throwable) {
                         mainHandler.post {
@@ -2459,12 +2459,13 @@ class PackageScannerPlugin(
      *  3. the raw zip structure (DEX files, native ABIs, resources.arsc, ...),
      * plus whole-file hashes and a comparison against the installed app.
      */
-    private fun analyzeApk(path: String): Map<String, Any?> {
+    private fun analyzeApk(path: String, detailed: Boolean): Map<String, Any?> {
         val file = File(path)
         if (!file.exists() || !file.isFile) {
             throw IllegalArgumentException("文件不存在")
         }
         val size = file.length()
+        val modified = file.lastModified()
         val (fileSha256, fileMd5) = apkDigests(file)
 
         val pm = context.packageManager
@@ -2478,7 +2479,7 @@ class PackageScannerPlugin(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             flags = flags or PackageManager.GET_SIGNING_CERTIFICATES
         }
-        val info: PackageInfo = if (Build.VERSION.SDK_INT >= 33) {
+        val info = if (Build.VERSION.SDK_INT >= 33) {
             pm.getPackageArchiveInfo(
                 path,
                 PackageManager.PackageInfoFlags.of(flags.toLong())
@@ -2486,7 +2487,33 @@ class PackageScannerPlugin(
         } else {
             @Suppress("DEPRECATION")
             pm.getPackageArchiveInfo(path, flags)
-        } ?: throw IllegalArgumentException("无法解析 APK（可能不是有效的安装包）")
+        }
+        if (info == null && !detailed) {
+            throw IllegalArgumentException("无法解析 APK（可能不是有效的安装包）")
+        }
+        val archive = try {
+            inspectApkArchive(file, detailed)
+        } catch (_: java.io.IOException) {
+            emptyMap()
+        } catch (_: IllegalArgumentException) {
+            emptyMap()
+        } catch (_: ArithmeticException) {
+            emptyMap()
+        }
+        val fileFacts = mapOf(
+            "path" to path,
+            "fileName" to file.name,
+            "size" to size,
+            "modified" to modified,
+            "sha256" to fileSha256,
+            "md5" to fileMd5
+        )
+        if (info == null) {
+            // Android may reject a standalone split; its ZIP can still be inspected.
+            require(archive["hasManifest"] == true) { "无法解析 APK（可能不是有效的安装包）" }
+            require(file.length() == size && file.lastModified() == modified) { "分析期间 APK 文件已更改" }
+            return fileFacts + archive + ("packageParsed" to false)
+        }
         val app = info.applicationInfo
         app?.sourceDir = path
         app?.publicSourceDir = path
@@ -2556,50 +2583,6 @@ class PackageScannerPlugin(
             info.signatures?.forEach { signers.add(certInfo(it)) }
         }
 
-        var entryCount = 0
-        var uncompressed = 0L
-        var compressed = 0L
-        var dexCount = 0
-        var dexBytes = 0L
-        var nativeLibCount = 0
-        val abis = sortedSetOf<String>()
-        var hasArsc = false
-        var hasManifest = false
-        var hasV1Signature = false
-        runCatching {
-            ZipFile(file).use { zip ->
-                val entries = zip.entries()
-                while (entries.hasMoreElements()) {
-                    val entry = entries.nextElement()
-                    entryCount++
-                    uncompressed += entry.size.coerceAtLeast(0L)
-                    compressed += entry.compressedSize.coerceAtLeast(0L)
-                    if (entry.isDirectory) continue
-                    val name = entry.name
-                    val lower = name.lowercase(Locale.US)
-                    when {
-                        DEX_NAME.matches(lower) -> {
-                            dexCount++
-                            dexBytes += entry.size.coerceAtLeast(0L)
-                        }
-                        name.startsWith("lib/") -> {
-                            val abi = name.substringAfter("lib/").substringBefore('/')
-                            if (abi.isNotEmpty()) {
-                                abis.add(abi)
-                                nativeLibCount++
-                            }
-                        }
-                        lower == "resources.arsc" -> hasArsc = true
-                        name == "AndroidManifest.xml" -> hasManifest = true
-                        lower.startsWith("meta-inf/") &&
-                            (lower.endsWith(".rsa") ||
-                                lower.endsWith(".dsa") ||
-                                lower.endsWith(".ec")) -> hasV1Signature = true
-                    }
-                }
-            }
-        }
-
         // Compare with the currently installed app of the same package.
         var installed = false
         var installedVersionCode = -1L
@@ -2654,13 +2637,8 @@ class PackageScannerPlugin(
                 installedSigs.isNotEmpty() && apkSigs.containsAll(installedSigs)
         }
 
-        return mapOf(
-            "path" to path,
-            "fileName" to file.name,
-            "size" to size,
-            "modified" to file.lastModified(),
-            "sha256" to fileSha256,
-            "md5" to fileMd5,
+        require(file.length() == size && file.lastModified() == modified) { "分析期间 APK 文件已更改" }
+        return fileFacts + archive + mapOf(
             "packageName" to info.packageName,
             "appName" to label,
             "versionName" to (info.versionName ?: ""),
@@ -2684,16 +2662,6 @@ class PackageScannerPlugin(
             "exportedProviders" to exportedProviders,
             "accessibilityService" to accessibilityService,
             "deviceAdminReceiver" to deviceAdminReceiver,
-            "abis" to abis.toList(),
-            "nativeLibCount" to nativeLibCount,
-            "dexCount" to dexCount,
-            "dexBytes" to dexBytes,
-            "apkEntryCount" to entryCount,
-            "apkUncompressedBytes" to uncompressed,
-            "apkCompressedBytes" to compressed,
-            "hasResourcesArsc" to hasArsc,
-            "hasManifest" to hasManifest,
-            "hasV1Signature" to hasV1Signature,
             "hasMultipleSigners" to hasMultipleSigners,
             "hasPastSigningCertificates" to hasPastSigningCerts,
             "signers" to signers,
@@ -2756,7 +2724,6 @@ class PackageScannerPlugin(
         // earlier instance finishes a download after it was closed.
         val cacheExecutor = Executors.newSingleThreadExecutor()
         val widgetExecutor = Executors.newSingleThreadExecutor()
-        val DEX_NAME = Regex("classes\\d*\\.dex")
 
         /**
          * Hidden system action that shows the notification-access toggle for one

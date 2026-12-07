@@ -234,6 +234,13 @@ into a fast, fully customisable launcher. Everything is stored locally: no accou
 - **APK analyzer**: SHA-256 / MD5 hashes, manifest flags, component counts, permissions & features,
   native ABIs / DEX / zip breakdown, and v1 / v2 / v3 signing certificates — including a signature
   match check against the installed app before updating.
+- **APK technologies and libraries**: inspect the clues behind Flutter, React Native, Unity, .NET,
+  Kotlin, Compose, and other matches. Browse DLLs, native `.so` files and AOT libraries by size or ABI.
+  Supported .NET Android assembly stores show assembly names and image sizes; legacy manifests show names.
+- **APK file sizes**: a drill-down treemap and ranked file list for compressed and uncompressed sizes,
+  with ZIP and signing overhead reported separately. Analysis covers one APK at a time. It does not
+  decompile code, unpack nested archives, or measure installed storage. Fingerprints can miss obfuscated
+  code or unsupported formats, and the detail view limits very large indexes and DEX scans.
 
 ### 📈 Usage insights
 - **Stats** over 7 / 30 / 90 days: most used, **neglected** (used before, then stopped) and never-launched apps.

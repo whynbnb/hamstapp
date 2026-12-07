@@ -15,6 +15,8 @@ import '../utils/apk_risk.dart';
 import '../utils/format.dart';
 import '../utils/install_helper.dart';
 import '../widgets/app_icon.dart';
+import 'apk_file_usage_screen.dart';
+import 'apk_libraries_screen.dart';
 
 /// Deep APK inspector: open or drop an APK file and see its manifest, signing
 /// certificates, permissions, native libs and file hashes — without installing.
@@ -33,6 +35,7 @@ class _ApkAnalyzerScreenState extends State<ApkAnalyzerScreen> {
   String? _error;
   bool _loading = false;
   bool _dragging = false;
+  int _analysisRequest = 0;
   StreamSubscription<String>? _dropSub;
   StreamSubscription<bool>? _dragSub;
 
@@ -40,10 +43,12 @@ class _ApkAnalyzerScreenState extends State<ApkAnalyzerScreen> {
   void initState() {
     super.initState();
     NativeApps.startListening();
-    _dropSub = NativeApps.droppedApks.listen(_analyze);
-    _dragSub = NativeApps.apkDragging.listen((v) {
-      if (mounted) setState(() => _dragging = v);
-    });
+    if (!_fixed) {
+      _dropSub = NativeApps.droppedApks.listen(_analyze);
+      _dragSub = NativeApps.apkDragging.listen((v) {
+        if (mounted) setState(() => _dragging = v);
+      });
+    }
     final p = widget.initialPath;
     if (p != null && p.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _analyze(p));
@@ -86,7 +91,9 @@ class _ApkAnalyzerScreenState extends State<ApkAnalyzerScreen> {
     final path = picked.path;
     if (path != null && path.isNotEmpty) return path;
     final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/analyze_${DateTime.now().microsecondsSinceEpoch}.apk');
+    final file = File(
+      '${dir.path}/analyze_${DateTime.now().microsecondsSinceEpoch}.apk',
+    );
     final output = file.openWrite();
     try {
       await output.addStream(picked.readAsByteStream());
@@ -99,19 +106,21 @@ class _ApkAnalyzerScreenState extends State<ApkAnalyzerScreen> {
 
   Future<void> _analyze(String path) async {
     if (!mounted) return;
+    final request = ++_analysisRequest;
     setState(() {
       _loading = true;
       _error = null;
+      _analysis = null;
     });
     try {
-      final result = await NativeApps.analyzeApk(path);
-      if (!mounted) return;
+      final result = await NativeApps.analyzeApk(path, detailed: true);
+      if (!mounted || request != _analysisRequest) return;
       setState(() {
         _analysis = result;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _analysisRequest) return;
       setState(() {
         _error = e is PlatformException ? (e.message ?? e.code) : '$e';
         _loading = false;
@@ -178,11 +187,7 @@ class _ApkAnalyzerScreenState extends State<ApkAnalyzerScreen> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
           if (!_fixed)
-            _DropZone(
-              dragging: _dragging,
-              hasResult: a != null,
-              onPick: _pick,
-            ),
+            _DropZone(dragging: _dragging, hasResult: a != null, onPick: _pick),
           if (_loading) ...[
             SizedBox(height: _fixed ? 48 : 32),
             const Center(child: CircularProgressIndicator()),
@@ -198,29 +203,35 @@ class _ApkAnalyzerScreenState extends State<ApkAnalyzerScreen> {
           ],
           if (a != null && !_loading) ...[
             const SizedBox(height: 16),
-            _Header(a: a),
-            const SizedBox(height: 12),
-            _RiskCard(a: a),
-            const SizedBox(height: 12),
-            _InstallBanner(a: a, onInstall: _install),
-            const SizedBox(height: 12),
+            if (a.packageParsed) ...[
+              _Header(a: a),
+              const SizedBox(height: 12),
+              _RiskCard(a: a),
+              const SizedBox(height: 12),
+              _InstallBanner(a: a, onInstall: _install),
+              const SizedBox(height: 12),
+            ] else
+              _ErrorCard(message: s.t('Android 未能解析该 APK 的应用信息，仅显示文件分析。')),
             _FileCard(a: a),
-            _BasicCard(a: a),
-            _ComponentCard(a: a),
-            _SignatureCard(a: a),
-            _ListCard(
-              title: s.t('权限'),
-              icon: Icons.key_outlined,
-              values: a.permissions,
-              emptyText: s.t('未声明任何权限'),
-            ),
-            _ListCard(
-              title: s.t('功能特性'),
-              icon: Icons.extension_outlined,
-              values: a.features,
-              emptyText: s.t('未声明 uses-feature'),
-            ),
             _StructureCard(a: a),
+            _TechnologyCard(a: a),
+            if (a.packageParsed) ...[
+              _BasicCard(a: a),
+              _ComponentCard(a: a),
+              _SignatureCard(a: a),
+              _ListCard(
+                title: s.t('权限'),
+                icon: Icons.key_outlined,
+                values: a.permissions,
+                emptyText: s.t('未声明任何权限'),
+              ),
+              _ListCard(
+                title: s.t('功能特性'),
+                icon: Icons.extension_outlined,
+                values: a.features,
+                emptyText: s.t('未声明 uses-feature'),
+              ),
+            ],
           ],
         ],
       ),
@@ -279,10 +290,7 @@ class _DropZone extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 s.t('支持选择本机文件，或从文件管理器拖入'),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: scheme.onSurfaceVariant,
-                ),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
             ],
           ],
@@ -312,7 +320,10 @@ class _ErrorCard extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(child: Text(message)),
           if (onRetry != null)
-            TextButton(onPressed: onRetry, child: Text(context.strings.t('重试'))),
+            TextButton(
+              onPressed: onRetry,
+              child: Text(context.strings.t('重试')),
+            ),
         ],
       ),
     );
@@ -390,9 +401,7 @@ class _InstallBanner extends StatelessWidget {
     } else {
       color = Colors.green;
       icon = Icons.verified_outlined;
-      text = a.canUpdateInstalled
-          ? s.t('签名一致，可覆盖安装（升级）')
-          : s.t('签名与已安装版本一致');
+      text = a.canUpdateInstalled ? s.t('签名一致，可覆盖安装（升级）') : s.t('签名与已安装版本一致');
     }
     final installedInfo = a.installed
         ? s.t('已安装版本：{version}（{code}）', {
@@ -416,7 +425,10 @@ class _InstallBanner extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+                Text(
+                  text,
+                  style: TextStyle(color: color, fontWeight: FontWeight.w600),
+                ),
                 if (installedInfo != null)
                   Text(installedInfo, style: const TextStyle(fontSize: 12)),
               ],
@@ -429,7 +441,11 @@ class _InstallBanner extends StatelessWidget {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.title, required this.icon, required this.children});
+  const _Card({
+    required this.title,
+    required this.icon,
+    required this.children,
+  });
   final String title;
   final IconData icon;
   final List<Widget> children;
@@ -437,33 +453,35 @@ class _Card extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Material(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
         borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 16, color: scheme.primary),
-              const SizedBox(width: 6),
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.primary,
-                ),
+              Row(
+                children: [
+                  Icon(icon, size: 16, color: scheme.primary),
+                  const SizedBox(width: 6),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ],
               ),
+              const SizedBox(height: 6),
+              ...children,
             ],
           ),
-          const SizedBox(height: 6),
-          ...children,
-        ],
+        ),
       ),
     );
   }
@@ -635,10 +653,7 @@ class _SignatureCard extends StatelessWidget {
           _KV(label: s.t('证书主体'), value: a.signers[i].subject),
           _KV(label: s.t('颁发者'), value: a.signers[i].issuer),
           _KV(label: s.t('序列号'), value: a.signers[i].serialNumber, mono: true),
-          _KV(
-            label: s.t('签名算法'),
-            value: a.signers[i].signatureAlgorithm,
-          ),
+          _KV(label: s.t('签名算法'), value: a.signers[i].signatureAlgorithm),
           _BoolRow(s.t('自签名'), a.signers[i].selfSigned),
           _KV(
             label: s.t('有效期'),
@@ -706,13 +721,12 @@ class _ListCard extends StatelessWidget {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                      color: scheme.surfaceContainerHighest.withValues(
+                        alpha: 0.7,
+                      ),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Text(
-                      v,
-                      style: const TextStyle(fontSize: 12),
-                    ),
+                    child: Text(v, style: const TextStyle(fontSize: 12)),
                   ),
               ],
             ),
@@ -733,6 +747,53 @@ class _StructureCard extends StatelessWidget {
       title: s.t('原生库与文件结构'),
       icon: Icons.account_tree_outlined,
       children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.dashboard_outlined),
+          title: Text(s.t('APK 文件占用')),
+          subtitle: Text(
+            s.t(a.archiveFiles == null ? '无法读取 APK 文件结构' : '体积地图、最大文件与压缩明细'),
+          ),
+          trailing: a.archiveFiles == null
+              ? null
+              : const Icon(Icons.chevron_right),
+          onTap: a.archiveFiles == null
+              ? null
+              : () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ApkFileUsageScreen(analysis: a),
+                  ),
+                ),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.integration_instructions_outlined),
+          title: Text(s.t('DLL 与原生库')),
+          subtitle: a.archiveFiles == null
+              ? null
+              : Text(
+                  s.t('{dll} 项 DLL / .NET · {native} 项原生库 / AOT', {
+                    'dll': a.libraries
+                        .where((entry) => entry.isManagedContainer)
+                        .length,
+                    'native': a.libraries
+                        .where((entry) => !entry.isManagedContainer)
+                        .length,
+                  }),
+                ),
+          trailing: a.archiveFiles == null
+              ? null
+              : const Icon(Icons.chevron_right),
+          onTap: a.archiveFiles == null
+              ? null
+              : () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ApkLibrariesScreen(analysis: a),
+                  ),
+                ),
+        ),
         _KV(
           label: s.t('原生库 ABI'),
           value: a.abis.isEmpty ? '—' : a.abis.join(', '),
@@ -741,10 +802,7 @@ class _StructureCard extends StatelessWidget {
         _KV(label: s.t('DEX 文件'), value: '${a.dexCount}'),
         _KV(label: s.t('DEX 大小'), value: Fmt.size(a.dexBytes)),
         _KV(label: s.t('压缩包条目'), value: '${a.apkEntryCount}'),
-        _KV(
-          label: s.t('解压后大小'),
-          value: Fmt.size(a.apkUncompressedBytes),
-        ),
+        _KV(label: s.t('解压后大小'), value: Fmt.size(a.apkUncompressedBytes)),
         _BoolRow(s.t('包含 resources.arsc'), a.hasResourcesArsc),
         _BoolRow(s.t('包含 AndroidManifest'), a.hasManifest),
       ],
@@ -752,6 +810,50 @@ class _StructureCard extends StatelessWidget {
   }
 }
 
+class _TechnologyCard extends StatelessWidget {
+  const _TechnologyCard({required this.a});
+  final ApkAnalysis a;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    return _Card(
+      title: s.t('开发技术'),
+      icon: Icons.code,
+      children: [
+        Text(
+          s.t(
+            a.archiveFiles == null
+                ? '无法读取 APK 文件结构'
+                : '根据包内文件和 DEX 类名推测，可能包含第三方依赖。',
+          ),
+        ),
+        if (a.archiveFiles != null && a.technologies.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(s.t('未匹配到已知开发技术')),
+          ),
+        for (final technology in a.technologies.entries)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            title: Text(technology.key),
+            children: [
+              for (final evidence in technology.value)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: SelectableText(
+                    evidence,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+            ],
+          ),
+        if (a.dexScanLimited) Text(s.t('部分 DEX 超出读取范围或格式不受支持。')),
+      ],
+    );
+  }
+}
 
 /// The red-flag check for one APK: manifest-level warnings plus a comparison
 /// against installed apps with a similar name, which is what catches a
@@ -857,10 +959,16 @@ class _RiskCardState extends State<_RiskCard> {
         Icons.dangerous_outlined,
       ),
       RiskLevel.medium => (warning, s.t('中风险'), Icons.warning_amber),
-      RiskLevel.low => (Colors.green.shade700, s.t('低风险'), Icons.verified_outlined),
+      RiskLevel.low => (
+        Colors.green.shade700,
+        s.t('低风险'),
+        Icons.verified_outlined,
+      ),
     };
 
-    final visible = _expanded ? report.findings : report.findings.take(3).toList();
+    final visible = _expanded
+        ? report.findings
+        : report.findings.take(3).toList();
 
     return Card(
       elevation: 0,
@@ -921,9 +1029,7 @@ class _RiskCardState extends State<_RiskCard> {
                   child: Text(
                     _expanded
                         ? s.t('收起')
-                        : s.t('还有 {n} 条', {
-                            'n': report.findings.length - 3,
-                          }),
+                        : s.t('还有 {n} 条', {'n': report.findings.length - 3}),
                   ),
                 ),
               ),
@@ -958,9 +1064,10 @@ class _RiskCardState extends State<_RiskCard> {
     final scheme = Theme.of(context).colorScheme;
     final color = switch (finding.level) {
       RiskLevel.high => scheme.error,
-      RiskLevel.medium => Theme.of(context).brightness == Brightness.dark
-          ? Colors.orange.shade300
-          : Colors.orange.shade800,
+      RiskLevel.medium =>
+        Theme.of(context).brightness == Brightness.dark
+            ? Colors.orange.shade300
+            : Colors.orange.shade800,
       RiskLevel.low => scheme.onSurfaceVariant,
     };
     return Row(
@@ -1036,10 +1143,7 @@ class _RiskCardState extends State<_RiskCard> {
                   ),
                 ),
               ),
-              Text(
-                reason,
-                style: TextStyle(fontSize: 11.5, color: color),
-              ),
+              Text(reason, style: TextStyle(fontSize: 11.5, color: color)),
             ],
           ),
           const SizedBox(height: 2),

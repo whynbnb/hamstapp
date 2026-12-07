@@ -1493,10 +1493,10 @@ class NativeApps {
 
   /// Deep analysis of an APK file on disk. Throws [PlatformException] when the
   /// file is missing or not a valid APK.
-  static Future<ApkAnalysis> analyzeApk(String path) async {
+  static Future<ApkAnalysis> analyzeApk(String path, {bool detailed = false}) async {
     final r = await _channel.invokeMethod<Map<dynamic, dynamic>>(
       'analyzeApk',
-      {'path': path},
+      {'path': path, if (detailed) 'detailed': true},
     );
     if (r == null) {
       throw StateError(AppStrings.current.t('分析失败：无法读取该文件'));

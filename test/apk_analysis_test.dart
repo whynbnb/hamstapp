@@ -95,14 +95,43 @@ final Map<String, dynamic> _payload = <String, dynamic>{
   'icon': null,
 };
 
+final _detailed = <String, dynamic>{
+  ..._payload,
+  'size': 120000,
+  'apkCompressedBytes': 110000,
+  'apkUncompressedBytes': 380000,
+  'archiveFiles': [
+    ['assets/assemblies/App.dll', 20000, 300000, 8],
+    ['lib/arm64-v8a/libassembly-store.so', 80000, 80000, 0],
+  ],
+  'filesOmitted': 1,
+  'technologies': {
+    '.NET MAUI': ['lib/arm64-v8a/libassembly-store.so: Microsoft.Maui.dll'],
+  },
+  'libraries': [
+    ['assets/assemblies/App.dll', 20000, 300000, '', 'dll', 'managed', []],
+    [
+      'lib/arm64-v8a/libassembly-store.so',
+      80000,
+      80000,
+      'arm64-v8a',
+      'store',
+      'elf',
+      [
+        ['Microsoft.Maui.dll', 40000],
+      ],
+    ],
+  ],
+};
+
 Future<void> _drop(String path) async {
   const codec = StandardMethodCodec();
   await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .handlePlatformMessage(
-    'hamstapp/apps',
-    codec.encodeMethodCall(MethodCall('apkDropped', {'path': path})),
-    (_) {},
-  );
+        'hamstapp/apps',
+        codec.encodeMethodCall(MethodCall('apkDropped', {'path': path})),
+        (_) {},
+      );
 }
 
 void main() {
@@ -110,9 +139,9 @@ void main() {
     AppStrings.current = const AppStrings('zh');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, (call) async {
-      if (call.method == 'analyzeApk') return _payload;
-      return null;
-    });
+          if (call.method == 'analyzeApk') return _payload;
+          return null;
+        });
   });
 
   tearDown(() {
@@ -133,6 +162,20 @@ void main() {
     expect(a.installed, isTrue);
     expect(a.canUpdateInstalled, isTrue);
     expect(a.conflictsWithInstalled, isFalse);
+    expect(a.archiveFiles, isNull);
+  });
+
+  test('ApkAnalysis keeps packed sizes, DLL formats and store image sizes separate', () {
+    final a = ApkAnalysis.fromMap(_detailed);
+    expect(a.archiveFiles!.first.packedBytes, 20000);
+    expect(a.archiveFiles!.first.unpackedBytes, 300000);
+    expect(a.filesOmitted, 1);
+    expect(a.technologies['.NET MAUI']!.single, contains('Microsoft.Maui.dll'));
+    expect(a.libraries.first.format, 'managed');
+    expect(a.libraries.last.assemblies.single, (
+      name: 'Microsoft.Maui.dll',
+      bytes: 40000,
+    ));
   });
 
   test('conflicting signer flags an incompatible update', () {
@@ -162,9 +205,7 @@ void main() {
   });
 
   testWidgets('a dropped file is analyzed', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: ApkAnalyzerScreen()),
-    );
+    await tester.pumpWidget(const MaterialApp(home: ApkAnalyzerScreen()));
     await tester.pump();
 
     expect(find.text('将 APK 拖到这里，或点击选择'), findsOneWidget);
@@ -176,6 +217,90 @@ void main() {
     expect(find.text('Example'), findsWidgets);
     expect(find.text('将 APK 拖到这里，或点击选择'), findsNothing);
   });
+
+  testWidgets('shows file analysis when Android cannot parse app metadata', (
+    tester,
+  ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          _channel,
+          (call) async => call.method == 'analyzeApk'
+              ? {..._detailed, 'packageParsed': false}
+              : null,
+        );
+    await tester.pumpWidget(
+      const MaterialApp(home: ApkAnalyzerScreen(initialPath: '/tmp/split.apk')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Android 未能解析该 APK 的应用信息，仅显示文件分析。'), findsOneWidget);
+    expect(find.text('APK 文件占用'), findsOneWidget);
+    expect(find.text('风险体检'), findsNothing);
+    expect(find.text('Example'), findsNothing);
+  });
+
+  testWidgets(
+    'opens file usage from APK analysis and drills into directories',
+    (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method != 'analyzeApk') return null;
+            expect(call.arguments['detailed'], isTrue);
+            return _detailed;
+          });
+      await tester.pumpWidget(
+        const MaterialApp(home: ApkAnalyzerScreen(initialPath: '/tmp/app.apk')),
+      );
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView).first, const Offset(0, -460));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('APK 文件占用'));
+      await tester.pumpAndSettle();
+      expect(find.text('/ · 117 KB'), findsOneWidget);
+      await tester.tap(find.textContaining('assets/\n'));
+      await tester.pumpAndSettle();
+      expect(find.text('assets/ · 19.5 KB'), findsOneWidget);
+      await tester.tap(find.textContaining('assemblies/\n'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('App.dll\n'));
+      await tester.pumpAndSettle();
+      expect(find.text('assets/assemblies/App.dll'), findsOneWidget);
+      expect(find.textContaining('Deflate'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('解压后'));
+      await tester.pumpAndSettle();
+      expect(find.text('assets/assemblies/ · 293 KB'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('assets/ · 293 KB'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'opens a DLL store from the analyzer and searches assembly names',
+    (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            _channel,
+            (call) async => call.method == 'analyzeApk' ? _detailed : null,
+          );
+      await tester.pumpWidget(
+        const MaterialApp(home: ApkAnalyzerScreen(initialPath: '/tmp/app.apk')),
+      );
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView).first, const Offset(0, -460));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('DLL 与原生库'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Microsoft.Maui');
+      await tester.pumpAndSettle();
+      expect(find.text('assets/assemblies/App.dll'), findsNothing);
+      await tester.tap(find.text('lib/arm64-v8a/libassembly-store.so'));
+      await tester.pumpAndSettle();
+      expect(find.text('Microsoft.Maui.dll'), findsOneWidget);
+      expect(find.text('39.1 KB'), findsOneWidget);
+    },
+  );
 
   testWidgets('installed app detail opens the analyzer for its APK', (
     tester,

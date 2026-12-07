@@ -27,19 +27,78 @@ class ApkSigner {
   });
 
   factory ApkSigner.fromMap(Map<String, dynamic> m) => ApkSigner(
-        sha256: m['sha256'] as String? ?? '',
-        sha1: m['sha1'] as String? ?? '',
-        subject: m['subject'] as String? ?? '',
-        issuer: m['issuer'] as String? ?? '',
-        serialNumber: m['serialNumber'] as String? ?? '',
-        signatureAlgorithm: m['signatureAlgorithm'] as String? ?? '',
-        notBefore: (m['notBefore'] as num?)?.toInt() ?? 0,
-        notAfter: (m['notAfter'] as num?)?.toInt() ?? 0,
-        selfSigned: m['selfSigned'] as bool? ?? false,
-      );
+    sha256: m['sha256'] as String? ?? '',
+    sha1: m['sha1'] as String? ?? '',
+    subject: m['subject'] as String? ?? '',
+    issuer: m['issuer'] as String? ?? '',
+    serialNumber: m['serialNumber'] as String? ?? '',
+    signatureAlgorithm: m['signatureAlgorithm'] as String? ?? '',
+    notBefore: (m['notBefore'] as num?)?.toInt() ?? 0,
+    notAfter: (m['notAfter'] as num?)?.toInt() ?? 0,
+    selfSigned: m['selfSigned'] as bool? ?? false,
+  );
 }
 
-/// Everything we can reliably learn from an APK *file* without installing it.
+class ApkFileEntry {
+  const ApkFileEntry(
+    this.path,
+    this.packedBytes,
+    this.unpackedBytes,
+    this.method,
+  );
+
+  final String path;
+  final int packedBytes;
+  final int unpackedBytes;
+  final int method;
+
+  factory ApkFileEntry.fromList(List<dynamic> row) => ApkFileEntry(
+    row[0] as String,
+    row[1] as int,
+    row[2] as int,
+    row[3] as int,
+  );
+}
+
+class ApkLibrary {
+  const ApkLibrary({
+    required this.path,
+    required this.packedBytes,
+    required this.unpackedBytes,
+    required this.abi,
+    required this.kind,
+    required this.format,
+    required this.assemblies,
+  });
+
+  final String path;
+  final int packedBytes;
+  final int unpackedBytes;
+  final String abi;
+  final String kind;
+  final String format;
+  final List<({String name, int bytes})> assemblies;
+
+  bool get isManagedContainer => switch (kind) {
+    'dll' || 'store' || 'index' || 'wrapped' => true,
+    _ => false,
+  };
+
+  factory ApkLibrary.fromList(List<dynamic> row) => ApkLibrary(
+    path: row[0] as String,
+    packedBytes: row[1] as int,
+    unpackedBytes: row[2] as int,
+    abi: row[3] as String,
+    kind: row[4] as String,
+    format: row[5] as String,
+    assemblies: [
+      for (final entry in row[6] as List)
+        (name: entry[0] as String, bytes: entry[1] as int),
+    ],
+  );
+}
+
+/// Metadata from one APK file, read without installing it.
 class ApkAnalysis {
   final String path;
   final String fileName;
@@ -47,6 +106,7 @@ class ApkAnalysis {
   final int modified;
   final String sha256;
   final String md5;
+  final bool packageParsed;
 
   final String packageName;
   final String appName;
@@ -99,6 +159,12 @@ class ApkAnalysis {
   final bool hasMultipleSigners;
   final bool hasPastSigningCertificates;
   final List<ApkSigner> signers;
+  final List<ApkFileEntry>? archiveFiles;
+  final int filesOmitted;
+  final List<ApkLibrary> libraries;
+  final int librariesOmitted;
+  final Map<String, List<String>> technologies;
+  final bool dexScanLimited;
 
   final bool installed;
   final int installedVersionCode;
@@ -114,6 +180,7 @@ class ApkAnalysis {
     required this.modified,
     required this.sha256,
     required this.md5,
+    this.packageParsed = true,
     required this.packageName,
     required this.appName,
     required this.versionName,
@@ -150,6 +217,12 @@ class ApkAnalysis {
     required this.hasMultipleSigners,
     required this.hasPastSigningCertificates,
     required this.signers,
+    this.archiveFiles,
+    this.filesOmitted = 0,
+    this.libraries = const [],
+    this.librariesOmitted = 0,
+    this.technologies = const {},
+    this.dexScanLimited = false,
     required this.installed,
     required this.installedVersionCode,
     required this.installedVersionName,
@@ -170,6 +243,7 @@ class ApkAnalysis {
       modified: intOf('modified'),
       sha256: m['sha256'] as String? ?? '',
       md5: m['md5'] as String? ?? '',
+      packageParsed: m['packageParsed'] as bool? ?? true,
       packageName: m['packageName'] as String? ?? '',
       appName: m['appName'] as String? ?? '',
       versionName: m['versionName'] as String? ?? '',
@@ -205,11 +279,31 @@ class ApkAnalysis {
       hasV1Signature: boolOf('hasV1Signature'),
       hasMultipleSigners: boolOf('hasMultipleSigners'),
       hasPastSigningCertificates: boolOf('hasPastSigningCertificates'),
-      signers: (m['signers'] as List?)
+      signers:
+          (m['signers'] as List?)
               ?.whereType<Map>()
               .map((e) => ApkSigner.fromMap(e.cast<String, dynamic>()))
               .toList(growable: false) ??
           const <ApkSigner>[],
+      archiveFiles: (m['archiveFiles'] as List?)
+          ?.whereType<List>()
+          .map(ApkFileEntry.fromList)
+          .toList(growable: false),
+      filesOmitted: intOf('filesOmitted'),
+      libraries:
+          (m['libraries'] as List?)
+              ?.whereType<List>()
+              .map(ApkLibrary.fromList)
+              .toList(growable: false) ??
+          const [],
+      librariesOmitted: intOf('librariesOmitted'),
+      technologies:
+          (m['technologies'] as Map?)?.map(
+            (name, evidence) =>
+                MapEntry(name as String, (evidence as List).cast<String>()),
+          ) ??
+          const {},
+      dexScanLimited: boolOf('dexScanLimited'),
       installed: boolOf('installed'),
       installedVersionCode: (m['installedVersionCode'] as num?)?.toInt() ?? -1,
       installedVersionName: m['installedVersionName'] as String? ?? '',
@@ -225,6 +319,5 @@ class ApkAnalysis {
 
   /// True when the signing certificate differs from the installed one, which
   /// blocks an in-place update.
-  bool get conflictsWithInstalled =>
-      installed && !sameSignerAsInstalled;
+  bool get conflictsWithInstalled => installed && !sameSignerAsInstalled;
 }
