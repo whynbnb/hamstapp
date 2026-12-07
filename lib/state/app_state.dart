@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/app_change.dart';
 import '../models/app_info.dart';
 import '../models/app_meta.dart';
 import '../models/backup_list.dart';
@@ -1085,6 +1086,8 @@ class AppState extends ChangeNotifier {
     // Comparing both the last scan and snapshot also catches apps installed
     // and removed between snapshots.
     final baseline = _baseline(includeSystem: includeSystem);
+    final previousApps = {for (final app in installedApps) app.packageName: app};
+    final previouslyIncludedSystem = installedApps.any((app) => app.isSystem);
 
     final sw = Stopwatch()..start();
     try {
@@ -1097,6 +1100,7 @@ class AppState extends ChangeNotifier {
       );
 
       final now = DateTime.now();
+      final observedAt = now.millisecondsSinceEpoch;
       final current = <String>{};
       for (final app in result) {
         current.add(app.packageName);
@@ -1109,6 +1113,31 @@ class AppState extends ChangeNotifier {
         );
         m.packageName = app.packageName;
         m.lastKnownName = app.appName;
+        final previous = previousApps[app.packageName];
+        final newPackage = previous == null &&
+            (m.isUninstalled ||
+                ((!app.isSystem || previouslyIncludedSystem) &&
+                    (lastScanAt != null || previousApps.isNotEmpty) &&
+                    !baseline.containsKey(app.packageName)));
+        final reinstalled = previous != null &&
+            previous.firstInstallTime > 0 &&
+            app.firstInstallTime > 0 &&
+            previous.firstInstallTime != app.firstInstallTime;
+        if (newPackage || reinstalled) {
+          _recordChange(m, AppChange(
+            kind: AppChangeKind.installed, at: observedAt,
+            after: _versionLabel(app), stamp: app.lastUpdateTime,
+          ));
+        } else if (previous != null &&
+            (previous.versionCode != app.versionCode ||
+                previous.versionName != app.versionName ||
+                previous.lastUpdateTime != app.lastUpdateTime)) {
+          _recordChange(m, AppChange(
+            kind: AppChangeKind.updated, at: observedAt,
+            before: _versionLabel(previous), after: _versionLabel(app),
+            stamp: app.lastUpdateTime,
+          ));
+        }
         if (m.uninstalledAt != 0) {
           // App came back -> clear the previous uninstall record.
           m.uninstalledAt = 0;
@@ -1135,6 +1164,12 @@ class AppState extends ChangeNotifier {
           m.uninstalledAt = now.millisecondsSinceEpoch;
           m.uninstallReason = '';
           pending.add(m);
+          final previous = previousApps[pkg];
+          if (previous != null) {
+            _recordChange(m, AppChange(
+              kind: AppChangeKind.removed, at: observedAt, before: _versionLabel(previous),
+            ));
+          }
         }
       }
       // Save removal records before the cache stops listing removed packages.
@@ -1202,6 +1237,24 @@ class AppState extends ChangeNotifier {
       // A new app list changes what the widget can offer.
       unawaited(syncHomeWidget(force: true));
     }
+  }
+
+  static String _versionLabel(AppInfo app) => app.versionName.isEmpty
+      ? '${app.versionCode}' : '${app.versionName} (${app.versionCode})';
+
+  void _recordChange(AppMeta m, AppChange change) {
+    final last = m.changes.firstOrNull;
+    if (last != null &&
+        last.kind == change.kind &&
+        last.before == change.before &&
+        last.after == change.after &&
+        last.stamp == change.stamp &&
+        listEquals(last.added, change.added) &&
+        listEquals(last.removed, change.removed) &&
+        last.signerChanged == change.signerChanged) {
+      return;
+    }
+    m.changes = [change, ...m.changes]..sort((a, b) => b.at.compareTo(a.at));
   }
 
   Map<String, String> _baseline({required bool includeSystem}) {
@@ -3924,18 +3977,15 @@ class AppState extends ChangeNotifier {
       ...permissionAlerts,
     ];
     var added = 0;
-    for (final a in apps) {
+    var timelineChanged = false;
+    for (final a in installedApps) {
       final facts = appFacts[a.packageName];
       final before = baseline[a.packageName];
       if (facts == null || before == null) continue;
       final oldCode = (before['v'] as num?)?.toInt() ?? 0;
       final oldUpdate = (before['u'] as num?)?.toInt();
       // An update can keep the same version code, including a reinstall.
-      if (oldCode == 0 ||
-          (oldCode == a.versionCode &&
-              (oldUpdate == null || oldUpdate == a.lastUpdateTime))) {
-        continue;
-      }
+      if (oldCode == 0) continue;
       final oldPerms =
           (before['p'] as List?)?.map((e) => '$e').toSet() ?? <String>{};
       final fresh = facts.permissions.toSet().difference(oldPerms);
@@ -3944,6 +3994,30 @@ class AppState extends ChangeNotifier {
       final signatureChanged = oldSignature.isNotEmpty &&
           facts.signature.isNotEmpty &&
           oldSignature != facts.signature;
+      final removed = oldPerms.difference(facts.permissions.toSet());
+      final versionChanged = oldCode != a.versionCode ||
+          (oldUpdate != null && oldUpdate != a.lastUpdateTime);
+      if (oldUpdate != null && versionChanged &&
+          (fresh.isNotEmpty || removed.isNotEmpty || signatureChanged)) {
+        final m = metaFor(a.packageName);
+        final last = m.changes.firstOrNull;
+        final permissions = AppChange(
+          kind: AppChangeKind.permissions, at: now,
+          added: fresh.toList()..sort(), removed: removed.toList()..sort(),
+          signerChanged: signatureChanged, stamp: a.lastUpdateTime,
+        );
+        if (last != null && last.kind == AppChangeKind.updated && last.stamp == a.lastUpdateTime) {
+          m.changes = [AppChange(
+            kind: last.kind, at: last.at, before: last.before, after: last.after,
+            stamp: last.stamp, added: permissions.added, removed: permissions.removed,
+            signerChanged: signatureChanged,
+          ), ...m.changes.skip(1)];
+        } else {
+          _recordChange(m, permissions);
+        }
+        timelineChanged = true;
+      }
+      if (!versionChanged) continue;
       if (sensitive.isEmpty && !signatureChanged) continue;
       alerts.removeWhere((e) => e['pkg'] == a.packageName);
       alerts.insert(0, <String, dynamic>{
@@ -3968,6 +4042,10 @@ class AppState extends ChangeNotifier {
     if (added > 0) {
       await _persistSettings();
       AppLog.instance.log(LogModule.apps, '更新提醒 · 新增 $added 条');
+      notifyListeners();
+    }
+    if (timelineChanged && generation == _factsGeneration) {
+      await _persistMeta();
       notifyListeners();
     }
     if (generation == _factsGeneration) await _saveFactsBaseline();
@@ -4487,6 +4565,14 @@ class AppState extends ChangeNotifier {
         existing.launchActivity = incoming.launchActivity;
         existing.launchEntryLabel = incoming.launchEntryLabel;
         filled = true;
+      }
+      if (incoming.changes.isNotEmpty) {
+        final keys = existing.changes.map((c) => jsonEncode(c.toMap())).toSet();
+        final additions = incoming.changes.where((c) => keys.add(jsonEncode(c.toMap()))).toList();
+        if (additions.isNotEmpty) {
+          existing.changes = [...existing.changes, ...additions]..sort((a, b) => b.at.compareTo(a.at));
+          filled = true;
+        }
       }
       if (filled) appsTouched++;
     }

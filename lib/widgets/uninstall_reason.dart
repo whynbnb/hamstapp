@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/app_meta.dart';
+import '../screens/app_timeline_screen.dart';
 import '../state/app_state.dart';
 import '../utils/format.dart';
 import 'app_icon.dart';
@@ -259,6 +260,9 @@ class UninstalledTile extends StatelessWidget {
       ),
       onTap: () => showUninstallReasonDialog(
           context, state, meta.packageName, name),
+      onLongPress: () => Navigator.push(context, MaterialPageRoute<void>(
+        builder: (_) => AppTimelineScreen(packageName: meta.packageName),
+      )),
     );
   }
 }

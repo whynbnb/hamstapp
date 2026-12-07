@@ -19,6 +19,7 @@ import '../widgets/app_tile.dart';
 import '../widgets/chip_scroller.dart';
 import '../widgets/web_app_editor.dart';
 import 'apk_analyzer_screen.dart';
+import 'app_timeline_screen.dart';
 
 class AppDetailScreen extends StatefulWidget {
   const AppDetailScreen({
@@ -664,6 +665,16 @@ class _AppDetailScreenState extends State<AppDetailScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           _Header(app: app, packageName: widget.packageName, name: name),
+          if (webEntry == null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.history),
+              title: Text(context.strings.t('变更时间线')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute<void>(
+                builder: (_) => AppTimelineScreen(packageName: widget.packageName),
+              )),
+            ),
           const SizedBox(height: 16),
           if (app != null && _entryNotice(context, app) != null)
             Container(

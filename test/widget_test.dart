@@ -371,8 +371,12 @@ void main() {
     expect(scans, 1);
     expect(state.installedApps.map((app) => app.packageName), ['com.a', 'com.c']);
     expect(state.pendingUninstalls.single.packageName, 'com.b');
+    expect(state.metaFor('com.a').changes.single.kind.name, 'updated');
+    expect(state.metaFor('com.b').changes.single.kind.name, 'removed');
+    expect(state.metaFor('com.c').changes.single.kind.name, 'installed');
     await state.refreshInstalledApps();
     expect(scans, 1);
+    expect(state.metaFor('com.a').changes, hasLength(1));
   });
 
   test('refreshAppIcon replaces the cached copy', () async {
@@ -535,6 +539,39 @@ void main() {
     expect(state.scanError, isNotNull);
     expect(state.pendingUninstalls.map((m) => m.packageName), ['com.removed']);
     expect(state.apps.map((a) => a.packageName), ['com.kept', web.id]);
+  });
+
+  test('the timeline keeps permission changes after alerts are dismissed', () async {
+    const channel = MethodChannel('hamstapp/apps');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final storage = _MemStorage();
+    const camera = 'android.permission.CAMERA';
+    const storagePermission = 'android.permission.READ_EXTERNAL_STORAGE';
+    await storage.writeJson('app_facts_baseline', {
+      'com.kept': {'v': 1, 'u': 0, 'p': [storagePermission], 's': 'AA'},
+    });
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'appFacts') {
+        return {'com.kept': {'permissions': [camera], 'signature': 'BB'}};
+      }
+      if (call.method == 'getInstalledApps') {
+        return [_ai('com.kept', 'Kept').toMap()..['versionCode'] = 2..['lastUpdateTime'] = 100];
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final state = AppState(storage)..apps = [_ai('com.kept', 'Kept')];
+    await state.scan();
+    await state.ensureAppFacts();
+    await Future<void>.delayed(Duration.zero);
+    final change = state.metaFor('com.kept').changes.single;
+    expect(change.kind.name, 'updated');
+    expect(change.added, [camera]);
+    expect(change.removed, [storagePermission]);
+    expect(change.signerChanged, isTrue);
+    await state.dismissPermissionAlerts();
+    expect(state.permissionAlerts, isEmpty);
+    expect((await storage.readJson('meta') as Map)['com.kept']['changes'].length, 1);
   });
 
   test('an older facts request cannot overwrite the new scan facts', () async {

@@ -1,3 +1,5 @@
+import 'app_change.dart';
+
 /// User generated metadata for an installed package.
 class AppMeta {
   String packageName;
@@ -13,6 +15,7 @@ class AppMeta {
 
   /// Why the user removed the app.
   String uninstallReason;
+  List<AppChange> changes;
 
   /// Timestamp when the uninstall was detected; 0 means still installed.
   int uninstalledAt;
@@ -64,6 +67,7 @@ class AppMeta {
     int? firstSeenAt,
     this.lastKnownName = '',
     this.uninstallReason = '',
+    List<AppChange>? changes,
     this.uninstalledAt = 0,
     this.lastLaunchedAt = 0,
     this.launchCount = 0,
@@ -78,6 +82,7 @@ class AppMeta {
     this.tileW = 1,
     this.tileH = 1,
   })  : categoryIds = categoryIds ?? <String>[],
+        changes = changes ?? <AppChange>[],
         firstSeenAt =
             firstSeenAt ?? DateTime.now().millisecondsSinceEpoch;
 
@@ -91,6 +96,7 @@ class AppMeta {
         firstSeenAt: map['firstSeenAt'] as int?,
         lastKnownName: map['lastKnownName'] as String? ?? '',
         uninstallReason: map['uninstallReason'] as String? ?? '',
+        changes: (map['changes'] as List?)?.map(AppChange.fromMap).nonNulls.toList(),
         uninstalledAt: map['uninstalledAt'] as int? ?? 0,
         lastLaunchedAt: map['lastLaunchedAt'] as int? ?? 0,
         launchCount: map['launchCount'] as int? ?? 0,
@@ -116,6 +122,7 @@ class AppMeta {
         'firstSeenAt': firstSeenAt,
         'lastKnownName': lastKnownName,
         'uninstallReason': uninstallReason,
+        if (changes.isNotEmpty) 'changes': changes.map((c) => c.toMap()).toList(),
         'uninstalledAt': uninstalledAt,
         'lastLaunchedAt': lastLaunchedAt,
         'launchCount': launchCount,
