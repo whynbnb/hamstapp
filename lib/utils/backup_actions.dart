@@ -20,6 +20,7 @@ String _stamp(DateTime now) =>
 Future<void> exportData(BuildContext context, AppState state) async {
   final messenger = ScaffoldMessenger.of(context);
   try {
+    await state.ensureSnapshotsLoaded();
     final pkg = state.exportPackage();
     final json = const JsonEncoder.withIndent('  ').convert(pkg);
     final name = 'hamstapp_${_stamp(DateTime.now())}.json';
@@ -100,6 +101,8 @@ Future<void> confirmAndImport(
     throw FormatException(s.t('这不是囤囤导出的数据包'));
   }
   final messenger = ScaffoldMessenger.of(context);
+  await state.ensureSnapshotsLoaded();
+  if (!context.mounted) return;
   final counts = state.packageCounts(pkg);
   final preview = state.mergePreview(pkg);
   final summary = counts.entries.map((e) => '${e.key} ${e.value}').join(' · ');
@@ -263,6 +266,7 @@ Future<void> backupToWebdav(BuildContext context, AppState state) async {
       ..showSnackBar(
         SnackBar(content: Text(s.t('正在备份到「{name}」…', {'name': source.name}))),
       );
+    await state.ensureSnapshotsLoaded();
     final json = const JsonEncoder.withIndent('  ').convert(
       state.exportPackage(),
     );

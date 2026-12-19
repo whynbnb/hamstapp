@@ -15,8 +15,13 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache.maximumSizeBytes = 16 * 1024 * 1024;
   final storage = await Storage.instance();
   final state = AppState(storage);
-  await state.init();
+  // Load only what the first screen needs; snapshots are read on demand, and
+  // background refreshes start after the first frame is painted.
+  await state.init(deferSnapshots: true, deferBackground: true);
   await applyStatusBarVisibility(state.showSystemStatusBar);
+  WidgetsBinding.instance.addPostFrameCallback(
+    (_) => state.startLaunchBackgroundTasks(),
+  );
   runApp(HamstappApp(state: state));
 }
 

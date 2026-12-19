@@ -164,10 +164,14 @@ class IconCache extends ChangeNotifier {
   static Map<String, Uint8List> decode(Object? raw) {
     final out = <String, Uint8List>{};
     if (raw is Map) {
+      // Many system apps share the exact same icon bytes; decode and share one
+      // copy instead of allocating a byte array per package.
+      final shared = <String, Uint8List>{};
       raw.forEach((k, v) {
         if (k is! String || v is! String || v.isEmpty) return;
         try {
-          out[k] = base64Decode(v);
+          final bytes = shared[v] ??= base64Decode(v).asUnmodifiableView();
+          out[k] = bytes;
         } catch (_) {
           // Ignore a corrupt entry rather than dropping the whole cache.
         }

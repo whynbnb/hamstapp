@@ -220,6 +220,27 @@ class Storage {
   }
 }
 
+/// Launch-time variant of [Storage.readJson]: small state files are read
+/// directly on the calling isolate, which avoids the first async-I/O thread
+/// wakeup (noticeably cheaper while the first frame waits). In-memory test
+/// storages simply forward to their [Storage.readJson].
+Future<dynamic> readJsonFast(Storage storage, String name) {
+  if (storage is _DiskStorage) return storage._readJsonFast(name);
+  return storage.readJson(name);
+}
+
 class _DiskStorage extends Storage {
   _DiskStorage(super.dir) : super._();
+
+  Future<dynamic> _readJsonFast(String name) async {
+    final file = _file(name);
+    try {
+      final content = file.readAsStringSync();
+      if (content.trim().isEmpty) return null;
+      return jsonDecode(content);
+    } catch (_) {
+      if (file.path != _file(name).path) return _readJsonFast(name);
+      return null;
+    }
+  }
 }

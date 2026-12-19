@@ -199,6 +199,48 @@ class AppState extends ChangeNotifier {
   Map<String, AppMeta> meta = <String, AppMeta>{};
   List<AppCategory> categories = <AppCategory>[];
   List<Snapshot> snapshots = <Snapshot>[];
+
+  /// Whether [snapshots] has been read from disk yet. The launch path loads it
+  /// lazily (unless the first screen shows a snapshot) so a large snapshots
+  /// file does not delay startup or occupy memory before it is needed.
+  bool _snapshotsLoaded = false;
+  bool _snapshotsLoading = false;
+  Future<void>? _snapshotsFuture;
+
+  bool get snapshotsLoaded => _snapshotsLoaded || snapshots.isNotEmpty;
+
+  bool get snapshotsLoading => _snapshotsLoading;
+
+  /// Loads the snapshot list on first use. Safe to call repeatedly; concurrent
+  /// callers share one disk read. Tests and non-launch callers of [init] get
+  /// the list eagerly, so this is a no-op there.
+  Future<void> ensureSnapshotsLoaded() {
+    if (_snapshotsLoaded || snapshots.isNotEmpty) {
+      _snapshotsLoaded = true;
+      return Future<void>.value();
+    }
+    final pending = _snapshotsFuture;
+    if (pending != null) return pending;
+    _snapshotsLoading = true;
+    final run = _loadSnapshotsDeferred();
+    _snapshotsFuture = run;
+    unawaited(run.whenComplete(() {
+      if (identical(_snapshotsFuture, run)) _snapshotsFuture = null;
+    }));
+    return run;
+  }
+
+  Future<void> _loadSnapshotsDeferred() async {
+    try {
+      snapshots = _parseSnapshots(await storage.readJson(_kSnapshots));
+    } catch (_) {
+      // Keep the empty list: a broken file must not wedge the app.
+    } finally {
+      _snapshotsLoaded = true;
+      _snapshotsLoading = false;
+      if (initialized) notifyListeners();
+    }
+  }
   List<BackupList> backupLists = <BackupList>[];
   List<TilePage> tilePages = <TilePage>[];
   List<Tile> tiles = <Tile>[];
@@ -563,33 +605,59 @@ class AppState extends ChangeNotifier {
 
   // ---------------------------------------------------------------- lifecycle
 
-  Future<void> init() async {
-    meta = await _loadMeta();
+  Future<void> init({
+    bool deferSnapshots = false,
+    bool deferBackground = false,
+  }) async {
+    // Read the launch-critical state files directly (see [readJsonFast]);
+    // waiting on the async I/O thread pool for these small files costs most of
+    // the startup delay on Android.
+    final metaF = readJsonFast(storage, _kMeta);
+    final customF = readJsonFast(storage, _kCustomIcons);
+    final categoriesF = readJsonFast(storage, _kCategories);
+    final backupListsF = readJsonFast(storage, _kBackupLists);
+    final settingsF = readJsonFast(storage, _kSettings);
+    final hourPickF = readJsonFast(storage, _kWidgetHourPick);
+    final iconsF = readJsonFast(storage, _kIcons);
+    final iconStampsF = readJsonFast(storage, _kIconStamps);
+    final launchLogF = readJsonFast(storage, _kLaunchLog);
+    final tilePagesF = readJsonFast(storage, _kTilePages);
+    final tilesF = readJsonFast(storage, _kTiles);
+    final appsF = readJsonFast(storage, _kAppsCache);
+    final webAppsF = readJsonFast(storage, _kWebApps);
+    Future<dynamic>? snapshotsF = deferSnapshots
+        ? null
+        : readJsonFast(storage, _kSnapshots);
+
+    meta = _parseMeta(await metaF);
     _syncIconActivities();
-    await _loadCustomIcons();
-    categories = await _loadCategories();
-    snapshots = await _loadSnapshots();
-    backupLists = await _loadBackupLists();
-    settings = await _loadSettings();
+    await _applyCustomIcons(await customF);
+    categories = _parseCategories(await categoriesF);
+    backupLists = _parseBackupLists(await backupListsF);
+    settings = await _applySettings(await settingsF);
     IconCache.instance.iconPack = iconPack;
-    final hourPick = await storage.readJson(_kWidgetHourPick);
+    final hourPick = await hourPickF;
     if (hourPick is Map) {
       _hourPick = hourPick.cast<String, dynamic>();
     }
     // Restore the remembered filter/sort before the first build.
     restoreAppFilters();
-    IconCache.instance.replaceAll(
-      IconCache.decode(await storage.readJson(_kIcons)),
-    );
-    await _loadIconStamps();
+    IconCache.instance.replaceAll(IconCache.decode(await iconsF));
+    final rawStamps = await iconStampsF;
+    _iconStamps = <String, int>{
+      if (rawStamps is Map)
+        for (final e in rawStamps.entries)
+          if (e.key is String && e.value is num)
+            e.key as String: (e.value as num).toInt(),
+    };
     _applyLanguage();
     _applyFormat();
     // A theme that follows the wallpaper must be re-seeded before the first
     // frame, otherwise the previous seed flashes on screen.
     if (themeFollowWallpaper) await refreshWallpaperColor();
-    launchLog = await _loadLaunchLog();
+    launchLog = _parseLaunchLog(await launchLogF);
     _pruneLaunchLog();
-    tilePages = await _loadTilePages();
+    tilePages = _parseTilePages(await tilePagesF);
     if (tilePages.isEmpty) {
       tilePages.add(
         TilePage(
@@ -609,7 +677,7 @@ class AppState extends ChangeNotifier {
     // (stored on AppMeta as a single `pinned` flag) into concrete tile entries.
     final firstPageId = tilePages.first.id;
     final validPageIds = tilePages.map((p) => p.id).toSet();
-    tiles = await _loadTiles();
+    tiles = _parseTiles(await tilesF);
     if (tiles.isEmpty) {
       for (final m in meta.values) {
         if (!m.pinned) continue;
@@ -647,9 +715,24 @@ class AppState extends ChangeNotifier {
     // One-time migration: tiles created before explicit cells get concrete
     // positions so the board stops re-packing them on later edits.
     await _migrateTilePositions();
-    apps = _parseApps(await storage.readJson(_kAppsCache));
-    webApps = _parseWebApps(await storage.readJson(_kWebApps));
+    apps = _parseApps(await appsF);
+    webApps = _parseWebApps(await webAppsF);
     _rebuildApps();
+    // Load snapshots eagerly when the first screen actually shows them;
+    // otherwise leave them on disk until the snapshots UI/action needs them.
+    if (snapshotsF == null) {
+      final needsSnapshots =
+          lastHomeIndex == 2 ||
+          tiles.any((t) => t.kind == TileKind.snapshot);
+      if (needsSnapshots) snapshotsF = readJsonFast(storage, _kSnapshots);
+    }
+    if (snapshotsF != null) {
+      snapshots = _parseSnapshots(await snapshotsF);
+      _snapshotsLoaded = true;
+    } else {
+      snapshots = <Snapshot>[];
+      _snapshotsLoaded = false;
+    }
     // Icons cached before stamps existed are taken as belonging to the version
     // the cached scan knows about; the system check below then only refreshes
     // the apps that changed since, instead of re-reading everything.
@@ -671,6 +754,26 @@ class AppState extends ChangeNotifier {
     // side now instead of waiting for the next notification. The rebind also
     // recovers a listener the system dropped while the app was closed.
     unawaited(syncNotificationBadges());
+    initialized = true;
+    notifyListeners();
+    if (!deferBackground) startLaunchBackgroundTasks();
+  }
+
+  bool _startupTasksStarted = false;
+
+  /// Finishes the non-essential launch work (widget refreshes, package check,
+  /// backfilling web entries). On the launch path this is called after the
+  /// first frame so platform-channel work does not compete with rendering it.
+  void startLaunchBackgroundTasks() {
+    if (_startupTasksStarted) return;
+    _startupTasksStarted = true;
+    // A widget used while 囤囤 was closed: count those launches now, then
+    // refresh the schedule the widget reads (the counts may change it).
+    unawaited(consumeHomeWidgetLaunches());
+    unawaited(syncRecentShortcuts());
+    unawaited(syncHomeWidget(force: true));
+    unawaited(syncPageWidget());
+    unawaited(refreshInstalledApps());
     // Fill in entries added before the site itself was read (name, icon,
     // manifest) and ones still missing an icon — quiet, best effort, once per
     // session.
@@ -681,15 +784,6 @@ class AppState extends ChangeNotifier {
     )) {
       unawaited(backfillWebApps());
     }
-    initialized = true;
-    notifyListeners();
-    // A widget used while 囤囤 was closed: count those launches now, then
-    // refresh the schedule the widget reads (the counts may change it).
-    unawaited(consumeHomeWidgetLaunches());
-    unawaited(syncRecentShortcuts());
-    unawaited(syncHomeWidget(force: true));
-    unawaited(syncPageWidget());
-    unawaited(refreshInstalledApps());
   }
 
   void _onNotificationCounts(Map<String, int> counts) {
@@ -1043,21 +1137,6 @@ class AppState extends ChangeNotifier {
     return <String, dynamic>{};
   }
 
-  Future<Map<String, AppMeta>> _loadMeta() async =>
-      _parseMeta(await storage.readJson(_kMeta));
-
-  Future<List<AppCategory>> _loadCategories() async =>
-      _parseCategories(await storage.readJson(_kCategories));
-
-  Future<List<Snapshot>> _loadSnapshots() async =>
-      _parseSnapshots(await storage.readJson(_kSnapshots));
-
-  Future<List<BackupList>> _loadBackupLists() async =>
-      _parseBackupLists(await storage.readJson(_kBackupLists));
-
-  Future<List<LaunchEvent>> _loadLaunchLog() async =>
-      _parseLaunchLog(await storage.readJson(_kLaunchLog));
-
   List<LaunchEvent> _parseLaunchLog(dynamic raw) {
     if (raw is! List) return <LaunchEvent>[];
     final list = <LaunchEvent>[];
@@ -1077,6 +1156,7 @@ class AppState extends ChangeNotifier {
     scanError = null;
     final includeSystem = includeSystemInScan;
     notifyListeners();
+    await ensureSnapshotsLoaded();
 
     AppLog.instance.log(
       LogModule.apps,
@@ -1689,6 +1769,7 @@ class AppState extends ChangeNotifier {
   // ---------------------------------------------------------------- snapshots
 
   Future<Snapshot> createSnapshot(String name, {String note = ''}) async {
+    await ensureSnapshotsLoaded();
     final now = DateTime.now().millisecondsSinceEpoch;
     final entries = <SnapshotEntry>[];
     final seen = <String>{};
@@ -1783,6 +1864,7 @@ class AppState extends ChangeNotifier {
   /// uninstall records stored in [snapshot]. Categories referenced by the
   /// snapshot are recreated if missing. Returns the number of apps updated.
   Future<int> restoreSnapshot(String snapshotId) async {
+    await ensureSnapshotsLoaded();
     final snapshot = snapshots.firstWhere((s) => s.id == snapshotId);
 
     // Recreate categories that no longer exist.
@@ -1848,12 +1930,14 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> deleteSnapshot(String id) async {
+    await ensureSnapshotsLoaded();
     snapshots.removeWhere((s) => s.id == id);
     await _persistSnapshots();
     notifyListeners();
   }
 
   Future<void> renameSnapshot(String id, String name) async {
+    await ensureSnapshotsLoaded();
     final s = snapshots.firstWhere((e) => e.id == id);
     s.name = name;
     await _persistSnapshots();
@@ -1873,16 +1957,6 @@ class AppState extends ChangeNotifier {
   /// `lastUpdateTime` at that moment. A scan uses it to tell which apps were
   /// installed or updated since, and therefore may show a new icon.
   Map<String, int> _iconStamps = <String, int>{};
-
-  Future<void> _loadIconStamps() async {
-    final raw = await storage.readJson(_kIconStamps);
-    if (raw is! Map) return;
-    _iconStamps = {
-      for (final e in raw.entries)
-        if (e.key is String && e.value is num)
-          e.key as String: (e.value as num).toInt(),
-    };
-  }
 
   Future<void> _persistIconStamps() =>
       storage.writeJson(_kIconStamps, _iconStamps);
@@ -2216,9 +2290,6 @@ class AppState extends ChangeNotifier {
 
   // ---------------------------------------------------------------- tile pages
 
-  Future<List<TilePage>> _loadTilePages() async =>
-      _parseTilePages(await storage.readJson(_kTilePages));
-
   Future<void> _persistTilePages() async {
     await storage.writeJson(
       _kTilePages,
@@ -2227,9 +2298,6 @@ class AppState extends ChangeNotifier {
     // The 4x1 tab strip mirrors the page list.
     unawaited(syncPageWidget());
   }
-
-  Future<List<Tile>> _loadTiles() async =>
-      _parseTiles(await storage.readJson(_kTiles));
 
   Future<void> _persistTiles() async {
     await storage.writeJson(_kTiles, tiles.map((t) => t.toMap()).toList());
@@ -2827,8 +2895,8 @@ class AppState extends ChangeNotifier {
 
   // ---------------------------------------------------------------- settings
 
-  Future<Map<String, dynamic>> _loadSettings() async {
-    final loaded = _parseSettings(await storage.readJson(_kSettings));
+  Future<Map<String, dynamic>> _applySettings(dynamic raw) async {
+    final loaded = _parseSettings(raw);
     // 最近 used to be the last launch sub-tab; it now sits left of 磁贴, which
     // shifted every launch sub-tab index. Remap a value written by an older
     // build once (guarded by a marker so it never runs twice).
@@ -3899,8 +3967,8 @@ class AppState extends ChangeNotifier {
 
   static const String _kCustomIcons = 'custom_icons';
 
-  Future<void> _loadCustomIcons() async {
-    final icons = CustomIcons.fromBase64(await storage.readJson(_kCustomIcons));
+  Future<void> _applyCustomIcons(dynamic raw) async {
+    final icons = CustomIcons.fromBase64(raw);
     CustomIcons.instance.replaceAll(icons);
     // A metadata marker without a stored icon would leave the app claiming an
     // icon it cannot draw.
@@ -4362,6 +4430,7 @@ class AppState extends ChangeNotifier {
   /// All-or-nothing: the whole package is parsed and validated before any
   /// existing data is touched, so a malformed package cannot partially apply.
   Future<void> importPackage(Map<String, dynamic> pkg) async {
+    await ensureSnapshotsLoaded();
     if (_restoringBackup || scanning) {
       throw StateError(AppStrings.current.t('正在扫描或恢复数据，请稍后重试'));
     }
@@ -4442,6 +4511,7 @@ class AppState extends ChangeNotifier {
     meta = newMeta;
     categories = newCategories;
     snapshots = newSnapshots;
+    _snapshotsLoaded = true;
     backupLists = newBackupLists;
     tiles = newTiles;
     tilePages = newPages;
@@ -4522,6 +4592,7 @@ class AppState extends ChangeNotifier {
   /// snapshots, backup lists, tiles, settings keys, icons) is added. Returns
   /// how many of each were added or filled in, keyed by localised labels.
   Future<Map<String, int>> mergePackage(Map<String, dynamic> pkg) async {
+    await ensureSnapshotsLoaded();
     if (pkg['app'] != 'hamstapp') {
       throw FormatException(AppStrings.current.t('不是囤囤的数据包'));
     }
@@ -4696,6 +4767,7 @@ class AppState extends ChangeNotifier {
     meta = <String, AppMeta>{};
     categories = <AppCategory>[];
     snapshots = <Snapshot>[];
+    _snapshotsLoaded = true;
     backupLists = <BackupList>[];
     tiles = <Tile>[];
     tilePages = [

@@ -336,12 +336,24 @@ class _InfoTileContentState extends State<InfoTileContent> {
     BigAppsService.instance.addListener(_onChanged);
     NetSpeedService.instance.addListener(_onChanged);
     NotificationBadges.instance.addListener(_onChanged);
+    _ensureSnapshotData();
     _schedule();
+  }
+
+  void _ensureSnapshotData() {
+    if (widget.tile.kind != TileKind.snapshot) return;
+    final state = widget.state;
+    if (state != null) unawaited(state.ensureSnapshotsLoaded());
   }
 
   @override
   void didUpdateWidget(covariant InfoTileContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.tile.id != widget.tile.id ||
+        oldWidget.tile.kind != widget.tile.kind ||
+        oldWidget.state != widget.state) {
+      _ensureSnapshotData();
+    }
     if (oldWidget.tile.id != widget.tile.id ||
         oldWidget.tile.kind != widget.tile.kind) {
       _timer?.cancel();

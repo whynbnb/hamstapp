@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -20,6 +22,12 @@ class _SnapshotsScreenState extends State<SnapshotsScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 2, vsync: this)
     ..addListener(() => setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(context.read<AppState>().ensureSnapshotsLoaded());
+  }
 
   @override
   void dispose() {
@@ -76,6 +84,9 @@ class _SnapshotsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    if (!state.snapshotsLoaded && state.snapshotsLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
     final snapshots = [...state.snapshots]
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 

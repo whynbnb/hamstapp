@@ -350,6 +350,8 @@ class BackupListDetailScreen extends StatelessWidget {
 
   Future<void> _findInstaller(BuildContext context, AppState state, String pkg) async {
     final s = context.strings;
+    await state.ensureSnapshotsLoaded();
+    if (!context.mounted) return;
     final expectedSigners = {
       for (final snapshot in state.snapshots)
         for (final entry in snapshot.entries)

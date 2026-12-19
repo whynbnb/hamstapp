@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -40,6 +42,16 @@ class GlobalSearchScreen extends StatefulWidget {
 class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   final TextEditingController _controller = TextEditingController();
   String _query = '';
+  bool _snapshotsRequested = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_snapshotsRequested) {
+      _snapshotsRequested = true;
+      unawaited(context.read<AppState>().ensureSnapshotsLoaded());
+    }
+  }
 
   @override
   void dispose() {
