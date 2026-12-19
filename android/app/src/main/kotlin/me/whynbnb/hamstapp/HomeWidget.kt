@@ -1227,21 +1227,29 @@ class WidgetTapActivity : Activity() {
                     // Count it before launching: the tap happened even if the
                     // target refuses to start (disabled or just uninstalled).
                     WidgetStore.recordLaunch(this, pkg, System.currentTimeMillis())
-                    // Launching from the widget reads that app's notifications,
-                    // exactly like a launch started inside 囤囤.
-                    runCatching {
-                        NotificationStore.init(applicationContext)
-                        NotificationStore.markAllRead(pkg)
-                        NotificationStore.emit()
-                    }
                     val web = intent.getStringExtra(EXTRA_WEB)
+                    var launched = false
                     if (!web.isNullOrEmpty()) {
                         launchWeb(JSONObject(web))
                     } else {
-                        launchApp(
+                        val target = launchApp(
                             pkg,
                             intent.getStringExtra(EXTRA_ACTIVITY).orEmpty(),
-                        )?.let { startActivity(it) }
+                        )
+                        if (target != null) {
+                            startActivity(target)
+                            launched = true
+                        }
+                    }
+                    // Launching from the widget reads that app's notifications,
+                    // exactly like a launch started inside 囤囤 — but only when
+                    // it really launched, not when the target was missing.
+                    if (launched) {
+                        runCatching {
+                            NotificationStore.init(applicationContext)
+                            NotificationStore.markAllRead(pkg)
+                            NotificationStore.emit()
+                        }
                     }
                 }
             }
