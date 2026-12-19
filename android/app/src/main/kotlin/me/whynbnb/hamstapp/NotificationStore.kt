@@ -38,6 +38,7 @@ object NotificationStore {
     private const val PREFS = "hamstapp_notifications"
     private const val KEY = "unread"
     private const val KEY_CLEARED = "cleared"
+    private const val KEY_CAPTURE = "capture_enabled"
 
     /** Hard cap per package; the oldest marks are dropped first. */
     private const val MAX_PER_PACKAGE = 199
@@ -98,6 +99,11 @@ object NotificationStore {
     @Volatile
     var loggingEnabled = false
 
+    /** Mirrors the Flutter "Capture notifications" master switch. While off,
+     *  new posts are not recorded and the shade is not imported on connect. */
+    @Volatile
+    var captureEnabled = false
+
     fun noteConnected(connected: Boolean) {
         listenerConnected = connected
     }
@@ -135,8 +141,16 @@ object NotificationStore {
         val p = context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
+        captureEnabled = p.getBoolean(KEY_CAPTURE, false)
         load(p)
         loadCleared(p)
+    }
+
+    @Synchronized
+    fun setCaptureEnabled(context: Context, enabled: Boolean) {
+        init(context)
+        captureEnabled = enabled
+        prefs?.edit()?.putBoolean(KEY_CAPTURE, enabled)?.apply()
     }
 
     /**

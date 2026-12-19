@@ -1145,6 +1145,12 @@ class NativeApps {
     await _channel.invokeMethod<bool>('requestNotificationRebind');
   }
 
+  /// Mirrors the "Capture notifications" switch natively so the listener can
+  /// stop recording new posts while it is off.
+  static Future<void> setNotificationCapture(bool enabled) async {
+    await _channel.invokeMethod<bool>('setNotificationCapture', enabled);
+  }
+
   /// Live state of the native notification listener, for the settings screen.
   static Future<Map<String, dynamic>> notificationDiagnostics() async {
     final raw = await _channel

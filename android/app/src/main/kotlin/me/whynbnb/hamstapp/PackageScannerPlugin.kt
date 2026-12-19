@@ -720,6 +720,12 @@ class PackageScannerPlugin(
                 if (NotificationStore.loggingEnabled) NotificationStore.flushEvents()
                 result.success(null)
             }
+            "setNotificationCapture" -> {
+                val on = call.arguments as? Boolean ?: false
+                NotificationStore.setCaptureEnabled(context, on)
+                if (on) NotifListenerService.importActiveNow()
+                result.success(true)
+            }
             "requestNotificationRebind" -> {
                 mainHandler.post { result.success(requestNotificationRebind()) }
             }

@@ -49,6 +49,7 @@ class NotifListenerService : NotificationListenerService() {
         super.onListenerConnected()
         NotificationStore.init(applicationContext)
         NotificationStore.noteConnected(true)
+        boundService = this
         importActive()
         NotificationStore.addEvent(
             "监听服务已连接 · ${NotificationStore.counts().size} 个应用有未读",
@@ -58,9 +59,23 @@ class NotifListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        if (boundService === this) boundService = null
         NotificationStore.noteConnected(false)
         NotificationStore.addEvent("监听服务已断开", level = "warn")
         NotificationStore.emit()
+    }
+
+    /** Re-reads the current shade after capture was switched on in the app. */
+    fun importNow() {
+        if (!NotificationStore.captureEnabled) return
+        NotificationStore.init(applicationContext)
+        importActive()
+        NotificationStore.emit()
+    }
+
+    override fun onDestroy() {
+        if (boundService === this) boundService = null
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -70,12 +85,16 @@ class NotifListenerService : NotificationListenerService() {
         if (pkg == packageName) return
         NotificationStore.init(applicationContext)
         NotificationStore.noteEvent()
+        val capturing = NotificationStore.captureEnabled
         val ignored = isIgnored(posted)
         val declared = declaredOf(posted)
-        NotificationStore.addEvent(
-            describe("POST", posted, if (ignored) "IGNORED" else "d=$declared"),
-        )
-        if (!ignored) {
+        val note = when {
+            !capturing -> "OFF"
+            ignored -> "IGNORED"
+            else -> "d=$declared"
+        }
+        NotificationStore.addEvent(describe("POST", posted, note))
+        if (capturing && !ignored) {
             NotificationStore.markUnread(pkg, storeKey(posted), now(), declared)
         }
         NotificationStore.emit()
@@ -140,6 +159,7 @@ class NotifListenerService : NotificationListenerService() {
 
     /** Imports every notification currently in the shade as unread. */
     private fun importActive() {
+        if (!NotificationStore.captureEnabled) return
         val active: Array<StatusBarNotification> = try {
             activeNotifications ?: emptyArray()
         } catch (_: Throwable) {
@@ -218,4 +238,15 @@ class NotifListenerService : NotificationListenerService() {
     }
 
     private fun now(): Long = System.currentTimeMillis()
+
+    companion object {
+        /** The bound service instance, if the system has connected it. */
+        @Volatile
+        private var boundService: NotifListenerService? = null
+
+        /** Re-imports the shade after capture is turned on, when available. */
+        fun importActiveNow() {
+            boundService?.let { runCatching { it.importNow() } }
+        }
+    }
 }

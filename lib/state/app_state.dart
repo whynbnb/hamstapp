@@ -2900,6 +2900,11 @@ class AppState extends ChangeNotifier {
   Future<void> setNotificationCapture(bool value) async {
     settings['notification_capture'] = value;
     NotificationBadges.instance.setCapture(value);
+    try {
+      await NativeApps.setNotificationCapture(value);
+    } catch (_) {
+      // Native side unavailable (e.g. widget tests).
+    }
     if (value) {
       await syncNotificationBadges();
     } else {
@@ -2973,6 +2978,11 @@ class AppState extends ChangeNotifier {
   /// first (needed right after access is granted). Safe to call repeatedly.
   Future<void> syncNotificationBadges() async {
     _applyNotificationBadges();
+    try {
+      await NativeApps.setNotificationCapture(notificationCapture);
+    } catch (_) {
+      // Native side unavailable (e.g. widget tests).
+    }
     if (!notificationCapture) {
       NotificationBadges.instance.clear();
       return;
@@ -2994,6 +3004,11 @@ class AppState extends ChangeNotifier {
   /// refresh is enough (and does not hit the rebind rate limit).
   Future<void> refreshNotificationCounts() async {
     _applyNotificationBadges();
+    try {
+      await NativeApps.setNotificationCapture(notificationCapture);
+    } catch (_) {
+      // Native side unavailable (e.g. widget tests).
+    }
     if (!notificationCapture) {
       NotificationBadges.instance.clear();
       return;
