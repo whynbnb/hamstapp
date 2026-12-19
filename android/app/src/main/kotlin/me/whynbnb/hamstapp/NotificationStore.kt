@@ -24,8 +24,11 @@ class UnreadEntry(val pkg: String, val key: String, val at: Long, val declared: 
  * summary is itself a notification in the shade.
  *
  * State is kept in memory and mirrored to [SharedPreferences] so badges survive
- * restarts. Keys come from [StatusBarNotification.getKey] (so updates do not
- * inflate the count); summaries use a synthetic per-group key.
+ * restarts. Keys come from [StatusBarNotification.getKey]: an update carrying a
+ * declared count replaces that count, while a key without one is treated as a
+ * repost (how apps like QQ push new messages) and contributes one per POST.
+ * Group summaries use a synthetic per-group key and do not grow when the
+ * system reposts them.
  */
 object NotificationStore {
     private const val PREFS = "hamstapp_notifications"
@@ -146,11 +149,18 @@ object NotificationStore {
         // A newer declared count replaces the old one (a chat total can go
         // down after reading elsewhere); a post that declares nothing keeps it.
         val next = if (declared > 0) declared else existing?.declared ?: 0
-        marks[key] = if (existing == null) {
-            Mark(at, next, 1)
+        // The system reposts group summaries whenever their children change,
+        // so a summary must stay worth one unread mark instead of growing on
+        // every repost. Real notifications without a declared count still count
+        // each repost (QQ-style message pushes).
+        val posts = if (existing == null) {
+            1
+        } else if (declared == 0 && key.startsWith("#s:")) {
+            existing.posts
         } else {
-            Mark(at, next, existing.posts + 1)
+            existing.posts + 1
         }
+        marks[key] = Mark(at, next, posts)
         trim(pkg)
         persist()
     }
