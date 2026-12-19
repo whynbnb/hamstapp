@@ -19,7 +19,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
 </p>
 
-> 用 DeepSeek V4.1 Flash / OpenCode 氛围编程而成
+> Vibe Coding而成（DeepSeek V4.1 Flash 1214 / OpenCode / HITL）
 
 ---
 
