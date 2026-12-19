@@ -7,6 +7,7 @@ import '../models/category.dart';
 import '../models/tile.dart';
 import '../state/app_state.dart';
 import '../utils/actions.dart';
+import '../utils/app_gestures.dart';
 import '../utils/search.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_batch_actions.dart';
@@ -282,8 +283,9 @@ class _SortBar extends StatelessWidget {
   }
 }
 
-/// Apps inside a single category. Tap launches, long-press opens details, and
-/// the AppBar "+" opens a searchable picker to add more apps to the category.
+/// Apps inside a single category. The global app gesture setting decides
+/// whether a tap or a long press launches; the other opens details. The AppBar
+/// checklist button enters multi-select, and "+" adds more apps.
 class CategoryAppsScreen extends StatefulWidget {
   const CategoryAppsScreen({
     super.key,
@@ -300,9 +302,15 @@ class CategoryAppsScreen extends StatefulWidget {
 
 class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
   final Set<String> _batch = {};
+  bool _selecting = false;
 
   void _toggle(String packageName) => setState(() {
     if (!_batch.add(packageName)) _batch.remove(packageName);
+  });
+
+  void _exitSelection() => setState(() {
+    _batch.clear();
+    _selecting = false;
   });
 
   @override
@@ -319,7 +327,7 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
     final view = s.categoryAppsView(category.id);
     _batch.retainAll(apps.map((a) => a.packageName));
     final selected = _batch;
-    final selecting = selected.isNotEmpty;
+    final selecting = _selecting;
     void openDetails(AppInfo app) => Navigator.push(
       context,
       MaterialPageRoute<void>(
@@ -352,6 +360,12 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
             onChanged: (sort, ascending) =>
                 s.setCategoryAppsSort(category.id, sort, ascending),
           ),
+          if (!selecting)
+            IconButton(
+              tooltip: context.strings.t('多选'),
+              icon: const Icon(Icons.checklist),
+              onPressed: () => setState(() => _selecting = true),
+            ),
           IconButton(
             tooltip: context.strings.t('添加应用到该分类'),
             icon: const Icon(Icons.add),
@@ -364,7 +378,7 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
           state: s,
           packages: selected,
           selectAll: () => setState(() => _batch.addAll(apps.map((a) => a.packageName))),
-          clear: () => setState(_batch.clear),
+          clear: _exitSelection,
         ),
       ) : null,
       body: apps.isEmpty
@@ -390,13 +404,16 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
               itemCount: apps.length,
               itemBuilder: (context, i) {
                 final app = apps[i];
-                 final name = s.displayNameFor(app.packageName);
-                 final tile = AppIconTile(
+                final name = s.displayNameFor(app.packageName);
+                final g = appItemGestures(context, s, app.packageName);
+                final tile = AppIconTile(
                   packageName: app.packageName,
                   label: name,
-                   onTap: selecting ? () => _toggle(app.packageName) : () => launchApp(context, app.packageName),
-                   onLongPress: () => _toggle(app.packageName),
-                 );
+                  onTap: selecting ? () => _toggle(app.packageName) : g.onTap,
+                  onLongPress: selecting
+                      ? () => _toggle(app.packageName)
+                      : g.onLongPress,
+                );
                   return Stack(
                     children: [
                       Positioned.fill(child: tile),
@@ -423,7 +440,8 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
               itemCount: apps.length,
               itemBuilder: (context, i) {
                 final app = apps[i];
-                 final name = s.displayNameFor(app.packageName);
+                final name = s.displayNameFor(app.packageName);
+                final g = appItemGestures(context, s, app.packageName);
                 return ListTile(
                   leading: AppIcon(
                     packageName: app.packageName,
@@ -473,8 +491,10 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
                       ),
                     ],
                   ),
-                   onTap: selecting ? () => _toggle(app.packageName) : () => launchApp(context, app.packageName),
-                   onLongPress: () => _toggle(app.packageName),
+                   onTap: selecting ? () => _toggle(app.packageName) : g.onTap,
+                   onLongPress: selecting
+                       ? () => _toggle(app.packageName)
+                       : g.onLongPress,
                 );
               },
             ),

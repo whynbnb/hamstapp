@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../l10n/app_strings.dart';
 import '../models/app_info.dart';
 import '../state/app_state.dart';
-import '../utils/actions.dart';
+import '../utils/app_gestures.dart';
 import '../utils/format.dart';
 import '../utils/usage_stats.dart';
 import '../widgets/app_icon.dart';
@@ -196,6 +196,7 @@ class _UsageStatsScreenState extends State<UsageStatsScreen> {
 
   Widget _usedRow(AppState state, UsageEntry e) {
     final name = state.displayNameFor(e.packageName);
+    final g = appItemGestures(context, state, e.packageName);
     return ListTile(
       leading: AppIcon(packageName: e.packageName, label: name),
       title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -207,13 +208,14 @@ class _UsageStatsScreenState extends State<UsageStatsScreen> {
           _usageMenu(name, e.packageName),
         ],
       ),
-      onTap: () => launchApp(context, e.packageName),
-      onLongPress: () => _openDetail(e.packageName),
+      onTap: g.onTap,
+      onLongPress: g.onLongPress,
     );
   }
 
   Widget _neglectedRow(AppState state, NeglectedEntry e) {
     final name = state.displayNameFor(e.packageName);
+    final g = appItemGestures(context, state, e.packageName);
     return ListTile(
       leading: AppIcon(packageName: e.packageName, label: name),
       title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -224,8 +226,8 @@ class _UsageStatsScreenState extends State<UsageStatsScreen> {
         }),
       ),
       trailing: _usageMenu(name, e.packageName),
-      onTap: () => launchApp(context, e.packageName),
-      onLongPress: () => _openDetail(e.packageName),
+      onTap: g.onTap,
+      onLongPress: g.onLongPress,
     );
   }
 
@@ -280,6 +282,7 @@ class _UsageStatsScreenState extends State<UsageStatsScreen> {
 
   Widget _neverRow(AppState state, AppInfo app) {
     final name = state.displayNameFor(app.packageName);
+    final g = appItemGestures(context, state, app.packageName);
     return ListTile(
       leading: AppIcon(packageName: app.packageName, label: name),
       title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -292,8 +295,8 @@ class _UsageStatsScreenState extends State<UsageStatsScreen> {
           Fmt.size(app.sizeBytes),
         ].join(' · '),
       ),
-      onTap: () => launchApp(context, app.packageName),
-      onLongPress: () => _openDetail(app.packageName),
+      onTap: g.onTap,
+      onLongPress: g.onLongPress,
     );
   }
 

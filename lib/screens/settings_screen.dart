@@ -324,6 +324,29 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           const Divider(height: 1),
+          _SectionHeader(context.strings.t('操作')),
+          ListTile(
+            leading: const Icon(Icons.touch_app_outlined),
+            title: Text(context.strings.t('应用点击方式')),
+            subtitle: Text(
+              _appGestureModeLabel(context.strings, state.appGestureMode),
+            ),
+            trailing: DropdownButton<AppGestureMode>(
+              value: state.appGestureMode,
+              underline: const SizedBox.shrink(),
+              onChanged: (v) {
+                if (v != null) state.setAppGestureMode(v);
+              },
+              items: [
+                for (final mode in AppGestureMode.values)
+                  DropdownMenuItem(
+                    value: mode,
+                    child: Text(_appGestureModeShortLabel(context.strings, mode)),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
           _SectionHeader(context.strings.t('磁贴')),
           ListTile(
             leading: const Icon(Icons.widgets_outlined),
@@ -742,6 +765,24 @@ String _tileStyleLabel(AppStrings s, TileStyle style) {
       return s.t('每个应用一种纯色，醒目活泼');
     case TileStyle.glass:
       return s.t('毛玻璃半透明，轻盈通透');
+  }
+}
+
+String _appGestureModeShortLabel(AppStrings s, AppGestureMode mode) {
+  switch (mode) {
+    case AppGestureMode.tapLaunch:
+      return s.t('短按启动');
+    case AppGestureMode.longPressLaunch:
+      return s.t('长按启动');
+  }
+}
+
+String _appGestureModeLabel(AppStrings s, AppGestureMode mode) {
+  switch (mode) {
+    case AppGestureMode.tapLaunch:
+      return s.t('短按启动 · 长按查看信息');
+    case AppGestureMode.longPressLaunch:
+      return s.t('长按启动 · 短按查看信息');
   }
 }
 

@@ -7,7 +7,7 @@ import '../services/native_apps.dart';
 import '../services/notification_badges.dart';
 import '../services/system_stats.dart';
 import '../state/app_state.dart';
-import '../utils/actions.dart';
+import '../utils/app_gestures.dart';
 import '../utils/format.dart';
 import '../utils/search.dart';
 import '../widgets/app_icon.dart';
@@ -145,6 +145,12 @@ void showAppListSheet(
                   itemBuilder: (context, i) {
                     final app = apps[i];
                     final name = state.displayNameFor(app.packageName);
+                    final g = appItemGestures(
+                      context,
+                      state,
+                      app.packageName,
+                      before: () => Navigator.of(ctx).pop(),
+                    );
                     return ListTile(
                       leading: AppIcon(
                         packageName: app.packageName,
@@ -152,10 +158,8 @@ void showAppListSheet(
                       ),
                       title: Text(name),
                       subtitle: Text(_sheetSubtitle(ctx, state, kind, app)),
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        launchApp(context, app.packageName);
-                      },
+                      onTap: g.onTap,
+                      onLongPress: g.onLongPress,
                     );
                   },
                 ),
@@ -252,6 +256,12 @@ void showUnreadSheet(BuildContext context, AppState state) {
                         final pkg = entries[i].key;
                         final count = entries[i].value;
                         final name = state.displayNameFor(pkg);
+                        final g = appItemGestures(
+                          context,
+                          state,
+                          pkg,
+                          before: () => Navigator.of(ctx).pop(),
+                        );
                         return ListTile(
                           leading: AppIcon(packageName: pkg, label: name),
                           title: Text(name),
@@ -262,10 +272,8 @@ void showUnreadSheet(BuildContext context, AppState state) {
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            launchApp(context, pkg);
-                          },
+                          onTap: g.onTap,
+                          onLongPress: g.onLongPress,
                         );
                       },
                     ),
@@ -343,15 +351,19 @@ void showFolderSheet(BuildContext context, AppState state, Tile tile) {
                     crossAxisSpacing: 10,
                   ),
                   itemCount: apps.length,
-                  itemBuilder: (context, i) {
+                  itemBuilder: (_, i) {
                     final app = apps[i];
                     final name = state.displayNameFor(app.packageName);
+                    final g = appItemGestures(
+                      context,
+                      state,
+                      app.packageName,
+                      before: () => Navigator.of(ctx).pop(),
+                    );
                     return InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        launchApp(context, app.packageName);
-                      },
+                      onTap: g.onTap,
+                      onLongPress: g.onLongPress,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -450,14 +462,18 @@ void showAppSearchSheet(BuildContext context, AppState state) {
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    builder: (_) => _AppSearchSheet(state: state),
+    builder: (_) => _AppSearchSheet(state: state, hostContext: context),
   );
 }
 
 class _AppSearchSheet extends StatefulWidget {
-  const _AppSearchSheet({required this.state});
+  const _AppSearchSheet({required this.state, required this.hostContext});
 
   final AppState state;
+
+  /// The screen context behind the sheet; launching/details happen there so
+  /// closing the sheet does not invalidate the navigation context.
+  final BuildContext hostContext;
 
   @override
   State<_AppSearchSheet> createState() => _AppSearchSheetState();
@@ -516,6 +532,12 @@ class _AppSearchSheetState extends State<_AppSearchSheet> {
                   itemBuilder: (context, i) {
                     final app = apps[i];
                     final name = widget.state.displayNameFor(app.packageName);
+                    final g = appItemGestures(
+                      widget.hostContext,
+                      widget.state,
+                      app.packageName,
+                      before: () => Navigator.of(context).pop(),
+                    );
                     return ListTile(
                       leading: AppIcon(
                         packageName: app.packageName,
@@ -527,10 +549,8 @@ class _AppSearchSheetState extends State<_AppSearchSheet> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      onTap: () {
-                        Navigator.pop(context);
-                        launchApp(context, app.packageName);
-                      },
+                      onTap: g.onTap,
+                      onLongPress: g.onLongPress,
                     );
                   },
                 ),

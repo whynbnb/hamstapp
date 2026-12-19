@@ -19,7 +19,7 @@ import '../screens/snapshots_screen.dart';
 import '../screens/storage_usage_screen.dart';
 import '../screens/usage_stats_screen.dart';
 import '../state/app_state.dart';
-import '../utils/actions.dart';
+import '../utils/app_gestures.dart';
 import '../utils/format.dart';
 import 'app_icon.dart';
 import 'info_tile_sheets.dart';
@@ -1043,6 +1043,7 @@ class _InfoTileContentState extends State<InfoTileContent> {
                   for (final a in shown)
                     gestureLaunch(
                       context,
+                      state,
                       a.packageName,
                       AppIcon(
                         packageName: a.packageName,
@@ -1519,15 +1520,23 @@ class _InfoTileContentState extends State<InfoTileContent> {
   }
 }
 
-/// Wraps [child] so a tap launches [packageName].
+/// Wraps [child] with the global launch/details gestures for [packageName].
 Widget gestureLaunch(
   BuildContext context,
+  AppState state,
   String packageName,
   Widget child,
 ) {
+  final g = appItemGestures(
+    context,
+    state,
+    packageName,
+    fromTileBoard: true,
+  );
   return GestureDetector(
     behavior: HitTestBehavior.opaque,
-    onTap: () => launchApp(context, packageName),
+    onTap: g.onTap,
+    onLongPress: g.onLongPress,
     child: child,
   );
 }

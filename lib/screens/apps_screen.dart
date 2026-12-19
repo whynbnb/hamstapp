@@ -10,6 +10,7 @@ import '../widgets/app_batch_actions.dart';
 import '../widgets/app_tile.dart';
 import '../widgets/collapsed_nav.dart';
 import '../widgets/uninstall_reason.dart';
+import '../utils/app_gestures.dart';
 import '../utils/app_grouping.dart';
 import '../widgets/web_app_editor.dart';
 import 'app_detail_screen.dart';
@@ -35,6 +36,7 @@ class _AppsScreenState extends State<AppsScreen> {
   /// The app shown in the wide-screen side pane.
   String? _selectedPackage;
   final Set<String> _batch = {};
+  bool _selecting = false;
 
   void _toggleSelection(AppInfo app) {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -42,6 +44,11 @@ class _AppsScreenState extends State<AppsScreen> {
       if (!_batch.add(app.packageName)) _batch.remove(app.packageName);
     });
   }
+
+  void _exitSelection() => setState(() {
+    _batch.clear();
+    _selecting = false;
+  });
 
   @override
   void initState() {
@@ -77,14 +84,39 @@ class _AppsScreenState extends State<AppsScreen> {
     final results = showUninstalled ? const <AppInfo>[] : apps;
     if (_batch.isNotEmpty) _batch.retainAll(results.map((a) => a.packageName));
     final selected = _batch;
-    Widget row(BuildContext context, AppInfo app, VoidCallback? onTap) => _appTile(
-      context,
-      state,
-      app,
-      onTap: selected.isEmpty ? onTap : () => _toggleSelection(app),
-      onLongPress: () => _toggleSelection(app),
-      selected: selected.isEmpty ? null : selected.contains(app.packageName),
-    );
+    final selecting = _selecting;
+    Widget row(BuildContext context, AppInfo app, {required bool wide}) {
+      final gestures = appItemGestures(
+        context,
+        state,
+        app.packageName,
+        onDetail: () {
+          FocusManager.instance.primaryFocus?.unfocus();
+          // A search that led somewhere is worth repeating.
+          if (state.query.trim().isNotEmpty) state.rememberQuery(state.query);
+          if (wide) {
+            setState(() => _selectedPackage = app.packageName);
+            return;
+          }
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => AppDetailScreen(packageName: app.packageName),
+            ),
+          );
+        },
+      );
+      return _appTile(
+        context,
+        state,
+        app,
+        onTap: selecting ? () => _toggleSelection(app) : gestures.onTap,
+        onLongPress: selecting
+            ? () => _toggleSelection(app)
+            : gestures.onLongPress,
+        selected: selecting ? selected.contains(app.packageName) : null,
+      );
+    }
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -118,6 +150,12 @@ class _AppsScreenState extends State<AppsScreen> {
               MaterialPageRoute(builder: (_) => const SyncScreen()),
             ),
           ),
+          if (!selecting)
+            IconButton(
+              tooltip: context.strings.t('多选'),
+              icon: const Icon(Icons.checklist),
+              onPressed: () => setState(() => _selecting = true),
+            ),
           // The stats used to live behind a separate info button. Now tapping
           // refresh refreshes and long-pressing shows the summary; a finished
           // scan shows the same summary on its own.
@@ -148,12 +186,12 @@ class _AppsScreenState extends State<AppsScreen> {
       ),
       body: Column(
         children: [
-          if (selected.isNotEmpty)
+          if (selecting)
             AppBatchActions(
               state: state,
               packages: selected,
               selectAll: () => setState(() => _batch.addAll(results.map((a) => a.packageName))),
-              clear: () => setState(_batch.clear),
+              clear: _exitSelection,
             )
           else ...[
             _SearchBar(state: state),
@@ -166,8 +204,6 @@ class _AppsScreenState extends State<AppsScreen> {
                 // A tablet in landscape can show the list and the app page side
                 // by side instead of pushing a page over the list.
                 final wide = constraints.maxWidth >= 840;
-                void select(AppInfo app) =>
-                    setState(() => _selectedPackage = app.packageName);
                 final list = RefreshIndicator(
                   onRefresh: state.scan,
                   child: state.scanning && apps.isEmpty
@@ -177,7 +213,7 @@ class _AppsScreenState extends State<AppsScreen> {
                       : state.filter == AppFilter.hidden
                        ? _HiddenList(
                            apps: results,
-                           row: (context, app) => row(context, app, wide ? () => select(app) : null),
+                           row: (context, app) => row(context, app, wide: wide),
                         )
                       : apps.isEmpty
                       ? _EmptyView(state: state)
@@ -185,18 +221,15 @@ class _AppsScreenState extends State<AppsScreen> {
                             state.query.trim().isEmpty
                        ? _GroupedAppList(
                            state: state,
-                           row: (context, app) => row(context, app, wide ? () => select(app) : null),
+                           row: (context, app) => row(context, app, wide: wide),
                         )
                       : ListView.builder(
                           physics: const AlwaysScrollableScrollPhysics(),
                           keyboardDismissBehavior:
                               ScrollViewKeyboardDismissBehavior.onDrag,
                           itemCount: apps.length,
-                           itemBuilder: (context, i) => row(
-                             context,
-                             apps[i],
-                             wide ? () => select(apps[i]) : null,
-                          ),
+                           itemBuilder: (context, i) =>
+                               row(context, apps[i], wide: wide),
                         ),
                 );
                 if (!wide) return list;
@@ -373,7 +406,7 @@ class _SkeletonList extends StatelessWidget {
   }
 }
 
-/// One row of the app list, wired to the detail page.
+/// One row of the app list, with gestures chosen by the global setting.
 Widget _appTile(
   BuildContext context,
   AppState state,
@@ -388,19 +421,7 @@ Widget _appTile(
     showSortFact: true,
     onLongPress: onLongPress,
     selected: selected,
-    onTap:
-        onTap ??
-        () {
-          FocusManager.instance.primaryFocus?.unfocus();
-          // A search that led somewhere is worth repeating.
-          if (state.query.trim().isNotEmpty) state.rememberQuery(state.query);
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => AppDetailScreen(packageName: app.packageName),
-            ),
-          );
-        },
+    onTap: onTap,
   );
 }
 

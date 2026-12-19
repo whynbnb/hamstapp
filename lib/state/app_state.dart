@@ -119,6 +119,16 @@ enum TileStyle { colorful, glass }
 ///   while the top half moves the tile pages.
 enum TileSwipeMode { holdDrag, topLaunch, bottomLaunch }
 
+/// What a short tap and a long press do on an app item (tile, favourite,
+/// recent entry, app list row, search result, ...).
+///
+/// - [tapLaunch]: tap launches the app, long-press opens its details.
+/// - [longPressLaunch]: long-press launches the app, tap opens its details.
+///
+/// Both actions stay available in every mode; one setting keeps the gesture
+/// consistent across the whole app instead of differing per screen.
+enum AppGestureMode { tapLaunch, longPressLaunch }
+
 /// Where a haptic tick may be triggered.
 enum HapticTrigger { mainTabs, launchTabs, tilePages }
 
@@ -3784,6 +3794,23 @@ class AppState extends ChangeNotifier {
 
   Future<void> setTileSwipeMode(TileSwipeMode value) async {
     settings['tile_swipe_mode'] = value.name;
+    await _persistSettings();
+    notifyListeners();
+  }
+
+  /// Whether a short tap or a long press launches an app. Defaults to
+  /// [AppGestureMode.tapLaunch] (the behaviour most screens always had).
+  AppGestureMode get appGestureMode {
+    final raw = settings['app_gesture_mode'];
+    for (final mode in AppGestureMode.values) {
+      if (mode.name == raw) return mode;
+    }
+    return AppGestureMode.tapLaunch;
+  }
+
+  Future<void> setAppGestureMode(AppGestureMode mode) async {
+    if (appGestureMode == mode) return;
+    settings['app_gesture_mode'] = mode.name;
     await _persistSettings();
     notifyListeners();
   }

@@ -10,12 +10,12 @@ import '../models/category.dart';
 import '../models/snapshot.dart';
 import '../models/tile.dart';
 import '../state/app_state.dart';
+import '../utils/app_gestures.dart';
 import '../utils/format.dart';
 import '../utils/search.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/info_tile_sheets.dart';
 import 'apk_analyzer_screen.dart';
-import 'app_detail_screen.dart';
 import 'app_usage_screen.dart';
 import 'backup_lists_screen.dart';
 import 'compare_screen.dart';
@@ -116,6 +116,38 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         snapshots.isEmpty &&
         shortcuts.isEmpty;
 
+    Widget appRow(AppInfo app) {
+      final name = state.displayNameFor(app.packageName);
+      final g = appItemGestures(context, state, app.packageName);
+      return ListTile(
+        leading: AppIcon(
+          packageName: app.packageName,
+          label: name,
+          size: 38,
+        ),
+        title: Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(
+          [
+            app.packageName,
+            if (state.metaFor(app.packageName).hidden) s.t('已隐藏'),
+          ].join(' · '),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Icon(
+          state.appGestureMode == AppGestureMode.tapLaunch
+              ? Icons.rocket_launch_outlined
+              : Icons.chevron_right,
+        ),
+        onTap: g.onTap,
+        onLongPress: g.onLongPress,
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: TextField(
@@ -150,31 +182,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
               ),
             ),
           if (apps.isNotEmpty) _header(s.t('应用')),
-          for (final app in apps)
-            ListTile(
-              leading: AppIcon(
-                packageName: app.packageName,
-                label: state.displayNameFor(app.packageName),
-                size: 38,
-              ),
-              title: Text(
-                state.displayNameFor(app.packageName),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(
-                [
-                  app.packageName,
-                  if (state.metaFor(app.packageName).hidden) s.t('已隐藏'),
-                ].join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _open(
-                AppDetailScreen(packageName: app.packageName),
-              ),
-            ),
+          for (final app in apps) appRow(app),
           if (categories.isNotEmpty) _header(s.t('分类')),
           for (final category in categories)
             ListTile(

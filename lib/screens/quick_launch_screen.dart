@@ -14,6 +14,7 @@ import '../services/native_apps.dart';
 import '../services/notification_badges.dart';
 import '../state/app_state.dart';
 import '../utils/actions.dart';
+import '../utils/app_gestures.dart';
 import '../utils/format.dart';
 import '../utils/pager_haptics.dart';
 import '../utils/recommender.dart';
@@ -2289,29 +2290,27 @@ class _Tile extends StatelessWidget {
     final frameless = !tile.border;
     final packageName = app?.packageName ?? '';
 
+    final appCallbacks = (!editable && !selectMode && packageName.isNotEmpty)
+        ? appItemGestures(
+            context,
+            state,
+            packageName,
+            fromTileBoard: true,
+          )
+        : null;
     final ink = InkWell(
-      // Outside edit mode a tap launches the app and a long press opens the
-      // app's details (same gesture as the favourites/recent lists); in edit
-      // mode a tap opens the tile menu and a long press drags the tile. In
-      // multi-select mode a tap only toggles the tile.
+      // Outside edit mode the global app gesture setting decides whether a tap
+      // or a long press launches the app; the other gesture opens its details.
+      // In edit mode a tap opens the tile menu and a long press drags the tile;
+      // in multi-select mode a tap only toggles the tile.
       onTap: selectMode
           ? onSelect
           : editable
           ? () => _showTileMenu(context)
-          : _browseTap(context, packageName),
+          : appCallbacks?.onTap ?? _browseTap(context, packageName),
       // Handled here rather than left to the board, so the blank-area long
       // press (switching the launch sub-tab) stays limited to the empty board.
-      onLongPress: editable || packageName.isEmpty
-          ? null
-          : () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => AppDetailScreen(
-                  packageName: packageName,
-                  fromTileBoard: true,
-                ),
-              ),
-            ),
+      onLongPress: editable || selectMode ? null : appCallbacks?.onLongPress,
       child: _inner(context, glass: glass, frameless: frameless),
     );
 
@@ -3079,10 +3078,54 @@ class _FavoritesTab extends StatelessWidget {
                     itemBuilder: (context, i) {
                       final app = favorites[i];
                       final name = state.displayNameFor(app.packageName);
-                      return AppIconTile(
-                        packageName: app.packageName,
-                        label: name,
-                        onTap: () => launchApp(context, app.packageName),
+                      final g = appItemGestures(
+                        context,
+                        state,
+                        app.packageName,
+                      );
+                      // Long-press is taken by reordering in manual grid
+                      // mode, so offer the other action (details when tap
+                      // launches, launch when tap opens details) as a small
+                      // corner button.
+                      final tapLaunches =
+                          state.appGestureMode == AppGestureMode.tapLaunch;
+                      return Stack(
+                        children: [
+                          Positioned.fill(
+                            child: AppIconTile(
+                              packageName: app.packageName,
+                              label: name,
+                              onTap: g.onTap,
+                            ),
+                          ),
+                          Positioned(
+                            right: 2,
+                            top: 2,
+                            child: IconButton(
+                              tooltip: context.strings.t(
+                                tapLaunches ? '应用详情' : '启动',
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                              icon: Icon(
+                                tapLaunches
+                                    ? Icons.info_outline
+                                    : Icons.rocket_launch_outlined,
+                                size: 16,
+                              ),
+                              onPressed: tapLaunches
+                                  ? () => openAppDetails(
+                                      context,
+                                      app.packageName,
+                                    )
+                                  : () => launchApp(context, app.packageName),
+                            ),
+                          ),
+                        ],
                       );
                     },
                   )
@@ -3109,11 +3152,12 @@ class _FavoritesTab extends StatelessWidget {
       itemBuilder: (context, i) {
         final app = favorites[i];
         final name = state.displayNameFor(app.packageName);
+        final g = appItemGestures(context, state, app.packageName);
         return AppIconTile(
           packageName: app.packageName,
           label: name,
-          onTap: () => launchApp(context, app.packageName),
-          onLongPress: () => _openDetail(context, app.packageName),
+          onTap: g.onTap,
+          onLongPress: g.onLongPress,
         );
       },
     );
@@ -3126,11 +3170,12 @@ class _FavoritesTab extends StatelessWidget {
       itemBuilder: (context, i) {
         final app = favorites[i];
         final name = state.displayNameFor(app.packageName);
+        final g = appItemGestures(context, state, app.packageName);
         return ListTile(
           leading: AppIcon(packageName: app.packageName, label: name, size: 40),
           title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          onTap: () => launchApp(context, app.packageName),
-          onLongPress: () => _openDetail(context, app.packageName),
+          onTap: g.onTap,
+          onLongPress: g.onLongPress,
         );
       },
     );
@@ -3146,6 +3191,7 @@ class _FavoritesTab extends StatelessWidget {
       itemBuilder: (context, i) {
         final app = favorites[i];
         final name = state.displayNameFor(app.packageName);
+        final g = appItemGestures(context, state, app.packageName);
         return ListTile(
           key: ValueKey<String>('favorite-${app.packageName}'),
           leading: AppIcon(packageName: app.packageName, label: name, size: 40),
@@ -3154,21 +3200,13 @@ class _FavoritesTab extends StatelessWidget {
             index: i,
             child: const Icon(Icons.drag_handle),
           ),
-          onTap: () => launchApp(context, app.packageName),
-          onLongPress: () => _openDetail(context, app.packageName),
+          onTap: g.onTap,
+          onLongPress: g.onLongPress,
         );
       },
     );
   }
 
-  void _openDetail(BuildContext context, String packageName) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => AppDetailScreen(packageName: packageName),
-      ),
-    );
-  }
 }
 
 // ---------------------------------------------------------------- 最近
@@ -3500,6 +3538,7 @@ class _RecentTabState extends State<_RecentTab> {
   Widget _recentTile(BuildContext context, AppInfo app) {
     final meta = widget.state.metaFor(app.packageName);
     final name = widget.state.displayNameFor(app.packageName);
+    final g = appItemGestures(context, widget.state, app.packageName);
     return ListTile(
       leading: AppIcon(packageName: app.packageName, label: name),
       title: Text(name),
@@ -3509,14 +3548,14 @@ class _RecentTabState extends State<_RecentTab> {
           'ago': Fmt.relative(meta.lastLaunchedAt),
         }),
       ),
-      trailing: const Icon(Icons.rocket_launch_outlined, size: 20),
-      onTap: () => launchApp(context, app.packageName),
-      onLongPress: () => Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => AppDetailScreen(packageName: app.packageName),
-        ),
+      trailing: Icon(
+        widget.state.appGestureMode == AppGestureMode.tapLaunch
+            ? Icons.rocket_launch_outlined
+            : Icons.info_outline,
+        size: 20,
       ),
+      onTap: g.onTap,
+      onLongPress: g.onLongPress,
     );
   }
 }
@@ -3616,15 +3655,11 @@ class _RecommendationItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = state.displayNameFor(rec.packageName);
+    final g = appItemGestures(context, state, rec.packageName);
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: () => launchApp(context, rec.packageName),
-      onLongPress: () => Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => AppDetailScreen(packageName: rec.packageName),
-        ),
-      ),
+      onTap: g.onTap,
+      onLongPress: g.onLongPress,
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
