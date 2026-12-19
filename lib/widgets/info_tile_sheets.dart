@@ -211,7 +211,9 @@ String _sheetSubtitle(
 /// Per-app unread counts (the unread tile's tap).
 void showUnreadSheet(BuildContext context, AppState state) {
   final badges = NotificationBadges.instance;
-  final entries = badges.counts.entries.toList()
+  final entries = (badges.capture
+          ? badges.counts.entries.toList()
+          : <MapEntry<String, int>>[])
     ..sort((a, b) => b.value.compareTo(a.value));
   showModalBottomSheet(
     context: context,

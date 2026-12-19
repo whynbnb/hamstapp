@@ -934,8 +934,10 @@ class _AppDetailScreenState extends State<AppDetailScreen> {
             ListenableBuilder(
               listenable: NotificationBadges.instance,
               builder: (context, _) {
-                final unread =
-                    NotificationBadges.instance.counts[widget.packageName] ?? 0;
+                final badges = NotificationBadges.instance;
+                final unread = badges.capture
+                    ? (badges.counts[widget.packageName] ?? 0)
+                    : 0;
                 if (unread <= 0) return const SizedBox.shrink();
                 return ListTile(
                   contentPadding: EdgeInsets.zero,

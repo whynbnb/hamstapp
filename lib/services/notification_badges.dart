@@ -55,11 +55,14 @@ class NotificationBadges extends ChangeNotifier {
   /// Raw per-package counts (kept even while capture is off).
   Map<String, int> get counts => _counts;
 
-  /// Number of apps that currently have unread notifications.
-  int get appCount => _counts.length;
+  /// Number of apps that currently have unread notifications (0 while capture
+  /// is off, even though [counts] keeps the raw values for the next enable).
+  int get appCount => _capture ? _counts.length : 0;
 
-  /// Total number of unread notifications across all apps.
-  int get total => _counts.values.fold(0, (sum, c) => sum + c);
+  /// Total number of unread notifications across all apps (0 while capture is
+  /// off).
+  int get total =>
+      _capture ? _counts.values.fold(0, (sum, c) => sum + c) : 0;
 
   /// Number of notifications for [packageName]; 0 when capture is off or the
   /// surface is set to [NotificationBadgeMode.none].

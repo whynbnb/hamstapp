@@ -146,6 +146,23 @@ void main() {
       expect(b.total, 5);
     });
 
+    test('aggregates are suppressed while capture is off', () {
+      addTearDown(_resetBadges);
+      final b = NotificationBadges.instance
+        ..setCounts({'com.a': 2, 'com.b': 3});
+      expect(b.appCount, 0);
+      expect(b.total, 0);
+      expect(b.counts['com.a'], 2, reason: 'raw counts are kept when hidden');
+
+      b.setCapture(true);
+      expect(b.appCount, 2);
+      expect(b.total, 5);
+
+      b.setCapture(false);
+      expect(b.appCount, 0);
+      expect(b.total, 0);
+    });
+
     test('notifies only on real changes', () {
       addTearDown(_resetBadges);
       final b = NotificationBadges.instance;
