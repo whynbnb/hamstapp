@@ -1039,13 +1039,25 @@ class _NotificationStatusTileState extends State<_NotificationStatusTile>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    NativeApps.notificationDiagnosticsLive.addListener(_onLiveDiagnostics);
+    _diag = Map<String, dynamic>.from(
+      NativeApps.notificationDiagnosticsLive.value,
+    );
     _check();
   }
 
   @override
   void dispose() {
+    NativeApps.notificationDiagnosticsLive.removeListener(_onLiveDiagnostics);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onLiveDiagnostics() {
+    if (!mounted) return;
+    final live = NativeApps.notificationDiagnosticsLive.value;
+    if (live.isEmpty) return;
+    setState(() => _diag = Map<String, dynamic>.from(live));
   }
 
   @override

@@ -57,7 +57,17 @@ class MainActivity : FlutterActivity() {
         plugin = p
         // Forward notification-listener updates to Dart while this engine lives.
         NotificationStore.sink = { counts ->
-            runCatching { ch.invokeMethod("notificationsChanged", mapOf("counts" to counts)) }
+            runCatching {
+                ch.invokeMethod(
+                    "notificationsChanged",
+                    mapOf(
+                        "counts" to counts,
+                        "connected" to NotificationStore.listenerConnected,
+                        "events" to NotificationStore.eventCount,
+                        "lastEventAt" to NotificationStore.lastEventAt,
+                    ),
+                )
+            }
         }
         // Forward native events into the in-app log (only while it is on).
         NotificationStore.logSink = { module, level, text ->

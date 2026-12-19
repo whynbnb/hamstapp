@@ -60,6 +60,7 @@ class NotifListenerService : NotificationListenerService() {
         super.onListenerDisconnected()
         NotificationStore.noteConnected(false)
         NotificationStore.addEvent("监听服务已断开", level = "warn")
+        NotificationStore.emit()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -102,7 +103,12 @@ class NotifListenerService : NotificationListenerService() {
         NotificationStore.addEvent(
             describe("REMOVE", removed, "reason=$reason ${if (read) "drop" else "KEEP"}"),
         )
-        if (!read) return
+        if (!read) {
+            // Counts did not change, but the event counter did: still push so
+            // the diagnostics UI reflects KEEP removals live.
+            NotificationStore.emit()
+            return
+        }
         NotificationStore.markRead(pkg, storeKey(removed))
         NotificationStore.emit()
     }

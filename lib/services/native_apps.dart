@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/app_strings.dart';
@@ -603,6 +604,12 @@ class NativeApps {
       StreamController<bool>.broadcast();
   static final StreamController<Map<String, int>> _notifCounts =
       StreamController<Map<String, int>>.broadcast();
+
+  /// Live notification-listener diagnostics pushed with every native update
+  /// (also refreshed by the pull-based query). The settings status tile listens
+  /// to this so the event counter updates without reopening the screen.
+  static final ValueNotifier<Map<String, dynamic>> notificationDiagnosticsLive =
+      ValueNotifier<Map<String, dynamic>>(const {});
   static final StreamController<String> _shortcuts =
       StreamController<String>.broadcast();
   static final StreamController<void> _sharedItems = StreamController<void>.broadcast();
@@ -679,7 +686,15 @@ class NativeApps {
           _sharedItems.add(null);
         case 'notificationsChanged':
           final m = (call.arguments as Map?)?.cast<dynamic, dynamic>();
-          if (!_notifCounts.isClosed) _notifCounts.add(_countsFrom(m?['counts']));
+          final counts = _countsFrom(m?['counts']);
+          notificationDiagnosticsLive.value = <String, dynamic>{
+            'connected': m?['connected'] == true,
+            'events': (m?['events'] as num?)?.toInt() ?? 0,
+            'lastEventAt': (m?['lastEventAt'] as num?)?.toInt() ?? 0,
+            'packages': counts.length,
+            'total': counts.values.fold<int>(0, (sum, n) => sum + n),
+          };
+          if (!_notifCounts.isClosed) _notifCounts.add(counts);
         case 'shortcut':
           final m = (call.arguments as Map?)?.cast<dynamic, dynamic>();
           final id = m?['id'] as String?;
@@ -1134,7 +1149,9 @@ class NativeApps {
   static Future<Map<String, dynamic>> notificationDiagnostics() async {
     final raw = await _channel
         .invokeMethod<Map<dynamic, dynamic>>('notificationDiagnostics');
-    return (raw ?? const {}).cast<String, dynamic>();
+    final diag = (raw ?? const {}).cast<String, dynamic>();
+    if (diag.isNotEmpty) notificationDiagnosticsLive.value = diag;
+    return diag;
   }
 
   static Future<bool> uninstallApp(String packageName) async {
