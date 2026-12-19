@@ -2750,7 +2750,11 @@ class _Tile extends StatelessWidget {
                   );
                   if (!ctx.mounted) return;
                   Navigator.pop(ctx);
-                  if (!ok) {
+                  if (ok) {
+                    // A shortcut launch counts as a launch of the app, just
+                    // like tapping its tile.
+                    unawaited(state.markLaunched(tile.packageName));
+                  } else if (context.mounted) {
                     ScaffoldMessenger.of(context)
                       ..hideCurrentSnackBar()
                       ..showSnackBar(

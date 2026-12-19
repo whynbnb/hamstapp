@@ -282,7 +282,17 @@ class PackageScannerPlugin(
             "startAppShortcut" -> {
                 val pkg = call.argument<String>("packageName") ?: ""
                 val id = call.argument<String>("shortcutId") ?: ""
-                mainHandler.post { result.success(startAppShortcut(pkg, id)) }
+                mainHandler.post {
+                    val ok = startAppShortcut(pkg, id)
+                    if (ok) {
+                        // Starting an app through its own shortcut is still a
+                        // launch from 囤囤, so its unread badge clears like any
+                        // other launch path.
+                        NotificationStore.markAllRead(pkg)
+                        NotificationStore.emit()
+                    }
+                    result.success(ok)
+                }
             }
             "openHomeSettings" -> mainHandler.post {
                 result.success(
