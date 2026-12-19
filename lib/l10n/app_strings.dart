@@ -1031,8 +1031,9 @@ const Map<String, String> _en = <String, String>{
       '{n} unread; swiping the notification away does not clear it',
   '已清除该应用的通知角标': 'Notification badge cleared for this app',
   '清除全部角标': 'Clear all badges',
+  '{apps} 个应用共 {total} 条未读': '{apps} app(s) with {total} unread',
   '{apps} 个应用共 {total} 条未读；滑动通知不会自动清除':
-      '{apps} apps with {total} unread; swiping notifications away does not '
+      '{apps} app(s) with {total} unread; swiping notifications away does not '
       'clear them',
   '已清除全部通知角标': 'All notification badges cleared',
   '已停用': 'Disabled',
@@ -1593,7 +1594,7 @@ const Map<String, String> _en = <String, String>{
   '关闭后只显示数值': 'Off shows the value only',
   '存储 · 已用 {size}': 'Storage · {size} used',
   '没有未读': 'Nothing unread',
-  '未读 · {n} 个应用': 'Unread · {n} apps',
+  '未读 · {n} 个应用': 'Unread · {n} app(s)',
   '{day} {m}/{d}': '{day} {m}/{d}',
   '周一': 'Mon',
   '周二': 'Tue',

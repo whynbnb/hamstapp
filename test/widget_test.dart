@@ -988,6 +988,17 @@ void main() {
       'Restored annotations for 3 apps',
     );
     expect(AppStrings.current.t('快照'), 'Snapshots');
+    expect(
+      AppStrings.current.t('{apps} 个应用共 {total} 条未读', {
+        'apps': 2,
+        'total': 7,
+      }),
+      '2 app(s) with 7 unread',
+    );
+    expect(
+      AppStrings.current.t('未读 · {n} 个应用', {'n': 1}),
+      'Unread · 1 app(s)',
+    );
 
     // Round-trips through a fresh state backed by the same storage.
     final reopened = AppState(state.storage);
