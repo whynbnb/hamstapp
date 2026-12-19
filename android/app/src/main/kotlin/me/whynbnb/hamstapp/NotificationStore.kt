@@ -347,6 +347,8 @@ object NotificationStore {
     /** Strips the old `#g:<groupKey>|` prefix from a stored notification key. */
     private fun migrateLegacyKey(pkg: String, key: String): String {
         if (!key.startsWith("#g:")) return key
+        // Ungrouped notifications had an empty group: `#g:|<key>`.
+        if (key.startsWith("#g:|")) return key.substring(4)
         val marker = "|$pkg|"
         val first = key.indexOf(marker)
         if (first < 0) return key
