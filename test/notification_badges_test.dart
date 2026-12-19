@@ -382,6 +382,78 @@ void main() {
       expect(find.text('3'), findsNothing);
     });
 
+    testWidgets('the page chip counts each app once with duplicate tiles', (
+      tester,
+    ) async {
+      _resetBadges();
+      addTearDown(_resetBadges);
+      const channel = MethodChannel('hamstapp/apps');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'getAppIcon') return _png;
+        return null;
+      });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+
+      final state = AppState(_MemStorage())
+        ..initialized = true
+        ..apps = [_ai('com.a', 'A')]
+        ..tilePages = [TilePage(id: 'p1', name: 'P1', createdAt: 0)]
+        ..tiles = [
+          Tile(
+            id: 't1',
+            packageName: 'com.a',
+            pageId: 'p1',
+            col: 0,
+            row: 0,
+            w: 2,
+            h: 2,
+          ),
+          Tile(
+            id: 't2',
+            packageName: 'com.a',
+            pageId: 'p1',
+            col: 2,
+            row: 0,
+            w: 2,
+            h: 2,
+          ),
+          // An invalid page id falls back to the first page, just like the
+          // board does, so it must be counted there too — still once.
+          Tile(
+            id: 't3',
+            packageName: 'com.a',
+            pageId: 'gone',
+            col: 4,
+            row: 0,
+            w: 2,
+            h: 2,
+          ),
+        ]
+        ..currentTilePageIndex = 0;
+      NotificationBadges.instance
+        ..setCapture(true)
+        ..setMode(NotificationBadgeMode.none, NotificationBadgeSurface.tile)
+        ..setMode(NotificationBadgeMode.none, NotificationBadgeSurface.list)
+        ..setMode(NotificationBadgeMode.count, NotificationBadgeSurface.page)
+        ..setCounts({'com.a': 3});
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: state,
+          child: const MaterialApp(home: QuickLaunchScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('6'), findsNothing);
+      expect(find.text('9'), findsNothing);
+    });
+
     testWidgets('no badge for a package without notifications', (tester) async {
       _resetBadges();
       addTearDown(_resetBadges);

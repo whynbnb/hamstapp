@@ -1711,9 +1711,13 @@ class _PageUnreadBadge extends StatelessWidget {
         final badges = NotificationBadges.instance;
         final mode = badges.modeFor(NotificationBadgeSurface.page);
         if (mode == NotificationBadgeMode.none) return const SizedBox.shrink();
+        // Use the same page resolution as the board and count each app once:
+        // the same app may have several tiles on one page, but its unread
+        // notifications are not duplicated by that.
+        final seen = <String>{};
         var total = 0;
-        for (final t in state.tiles) {
-          if (t.pageId != page.id) continue;
+        for (final t in state.tilesOnPage(page)) {
+          if (!seen.add(t.packageName)) continue;
           total += badges.countFor(
             t.packageName,
             surface: NotificationBadgeSurface.page,
