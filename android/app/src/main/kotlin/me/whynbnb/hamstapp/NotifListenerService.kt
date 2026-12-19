@@ -150,7 +150,11 @@ class NotifListenerService : NotificationListenerService() {
         for (sbn in active) {
             val pkg = sbn.packageName ?: continue
             if (pkg == packageName || isIgnored(sbn)) continue
-            entries.add(UnreadEntry(pkg, storeKey(sbn), now, declaredOf(sbn)))
+            val key = storeKey(sbn)
+            // A notification the user already read/cleared can still be in the
+            // shade; reconnecting must not bring its badge back.
+            if (NotificationStore.wasRead(pkg, key, sbn.postTime)) continue
+            entries.add(UnreadEntry(pkg, key, now, declaredOf(sbn)))
         }
         NotificationStore.markUnreadAll(entries)
     }

@@ -29,10 +29,15 @@ class UnreadEntry(val pkg: String, val key: String, val at: Long, val declared: 
  * repost (how apps like QQ push new messages) and contributes one per POST.
  * Group summaries use a synthetic per-group key and do not grow when the
  * system reposts them.
+ *
+ * Clear/read times are remembered too, so importing the shade on a listener
+ * reconnect does not resurrect badges for notifications the user already
+ * cleared while they still sat in the shade.
  */
 object NotificationStore {
     private const val PREFS = "hamstapp_notifications"
     private const val KEY = "unread"
+    private const val KEY_CLEARED = "cleared"
 
     /** Hard cap per package; the oldest marks are dropped first. */
     private const val MAX_PER_PACKAGE = 199
@@ -48,6 +53,19 @@ object NotificationStore {
 
     /** package -> (notification key -> mark) */
     private val unread = HashMap<String, MutableMap<String, Mark>>()
+
+    /**
+     * When each package last had all its marks cleared (launch from 囤囤 or
+     * the manual badge clear). Still-active shade notifications posted at or
+     * before that moment are not re-imported on reconnect.
+     */
+    private val clearedAt = HashMap<String, Long>()
+
+    /** When each notification key was explicitly read (click / app cancel). */
+    private val readKeys = HashMap<String, MutableMap<String, Long>>()
+
+    /** Global moment of the last "clear all badges". */
+    private var clearedAllAt = 0L
 
     /** Set by MainActivity to forward updates to the Dart channel. */
     @Volatile
@@ -118,6 +136,7 @@ object NotificationStore {
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
         load(p)
+        loadCleared(p)
     }
 
     /**
@@ -161,8 +180,30 @@ object NotificationStore {
             existing.posts + 1
         }
         marks[key] = Mark(at, next, posts)
+        // A fresh post is newer than any earlier "read" tombstone for this key.
+        readKeys[pkg]?.let { tombstones ->
+            tombstones.remove(key)
+            if (tombstones.isEmpty()) readKeys.remove(pkg)
+        }
         trim(pkg)
         persist()
+    }
+
+    /**
+     * Whether an active notification was already cleared/read at [postedAt].
+     * Used when importing the shade so a notification the user cleared (or
+     * whose app they already opened) does not bring its badge back just
+     * because the listener reconnected.
+     */
+    @Synchronized
+    fun wasRead(pkg: String, key: String, postedAt: Long): Boolean {
+        if (postedAt <= 0L) return false
+        val cleared = maxOf(
+            clearedAllAt,
+            clearedAt[pkg] ?: 0L,
+            readKeys[pkg]?.get(key) ?: 0L,
+        )
+        return cleared > 0L && postedAt <= cleared
     }
 
     /**
@@ -191,22 +232,39 @@ object NotificationStore {
 
     @Synchronized
     fun markRead(pkg: String, key: String) {
-        val marks = unread[pkg] ?: return
-        if (marks.remove(key) == null) return
-        if (marks.isEmpty()) unread.remove(pkg)
+        val now = System.currentTimeMillis()
+        unread[pkg]?.let { marks ->
+            if (marks.remove(key) != null && marks.isEmpty()) unread.remove(pkg)
+        }
+        // Keep a tombstone even when no mark was stored: the notification may
+        // still sit in the shade (autoCancel off) and must not reappear when
+        // the listener reconnects.
+        val tombstones = readKeys.getOrPut(pkg) { HashMap() }
+        tombstones[key] = now
+        if (tombstones.size > MAX_PER_PACKAGE) {
+            tombstones.entries
+                .sortedBy { it.value }
+                .take(tombstones.size - MAX_PER_PACKAGE)
+                .forEach { tombstones.remove(it.key) }
+        }
         persist()
     }
 
     @Synchronized
     fun markAllRead(pkg: String) {
-        if (unread.remove(pkg) != null) persist()
+        unread.remove(pkg)
+        readKeys.remove(pkg)
+        clearedAt[pkg] = System.currentTimeMillis()
+        persist()
     }
 
     /** Drops every unread mark (the user asked to clear all badges). */
     @Synchronized
     fun clearAll() {
-        if (unread.isEmpty()) return
         unread.clear()
+        clearedAt.clear()
+        readKeys.clear()
+        clearedAllAt = System.currentTimeMillis()
         persist()
     }
 
@@ -253,6 +311,33 @@ object NotificationStore {
         }
     }
 
+    private fun loadCleared(p: SharedPreferences) {
+        val raw = p.getString(KEY_CLEARED, null) ?: return
+        val now = System.currentTimeMillis()
+        runCatching {
+            val root = JSONObject(raw)
+            val all = root.optLong("all", 0L)
+            if (all > 0 && now - all <= MAX_AGE_MS) clearedAllAt = all
+            root.optJSONObject("pkgs")?.let { pkgs ->
+                pkgs.keys().forEach { pkg ->
+                    val at = pkgs.optLong(pkg, 0L)
+                    if (at > 0 && now - at <= MAX_AGE_MS) clearedAt[pkg] = at
+                }
+            }
+            root.optJSONObject("keys")?.let { keys ->
+                keys.keys().forEach { pkg ->
+                    val obj = keys.optJSONObject(pkg) ?: return@forEach
+                    val marks = HashMap<String, Long>()
+                    obj.keys().forEach { key ->
+                        val at = obj.optLong(key, 0L)
+                        if (at > 0 && now - at <= MAX_AGE_MS) marks[key] = at
+                    }
+                    if (marks.isNotEmpty()) readKeys[pkg] = marks
+                }
+            }
+        }
+    }
+
     /** Reads one mark, tolerating the older `key -> timestamp` format. */
     private fun readMark(obj: JSONObject, key: String): Triple<Long, Int, Int> {
         val array = obj.optJSONArray(key)
@@ -277,7 +362,23 @@ object NotificationStore {
                 }
                 root.put(pkg, obj)
             }
-            p.edit().putString(KEY, root.toString()).apply()
+            val cleared = JSONObject()
+            if (clearedAllAt > 0L) cleared.put("all", clearedAllAt)
+            val pkgs = JSONObject()
+            clearedAt.forEach { (pkg, at) -> pkgs.put(pkg, at) }
+            cleared.put("pkgs", pkgs)
+            val keys = JSONObject()
+            readKeys.forEach { (pkg, marks) ->
+                if (marks.isEmpty()) return@forEach
+                val obj = JSONObject()
+                marks.forEach { (key, at) -> obj.put(key, at) }
+                keys.put(pkg, obj)
+            }
+            cleared.put("keys", keys)
+            p.edit()
+                .putString(KEY, root.toString())
+                .putString(KEY_CLEARED, cleared.toString())
+                .apply()
         }
     }
 }
