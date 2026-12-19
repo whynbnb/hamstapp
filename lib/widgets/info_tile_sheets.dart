@@ -211,59 +211,70 @@ String _sheetSubtitle(
 /// Per-app unread counts (the unread tile's tap).
 void showUnreadSheet(BuildContext context, AppState state) {
   final badges = NotificationBadges.instance;
-  final entries = (badges.capture
-          ? badges.counts.entries.toList()
-          : <MapEntry<String, int>>[])
-    ..sort((a, b) => b.value.compareTo(a.value));
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.6,
-        builder: (ctx, controller) => Column(
-          children: [
-            _sheetHeader(
-              ctx,
-              ctx.strings.t('未读通知'),
-              ctx.strings.t('{apps} 个应用共 {total} 条未读', {
-                'apps': badges.appCount,
-                'total': badges.total,
-              }),
-            ),
-            if (entries.isEmpty)
-              Expanded(
-                child: Center(child: Text(ctx.strings.t('没有未读通知'))),
-              )
-            else
-              Expanded(
-                child: ListView.builder(
-                  controller: controller,
-                  itemCount: entries.length,
-                  itemBuilder: (context, i) {
-                    final pkg = entries[i].key;
-                    final count = entries[i].value;
-                    final name = state.displayNameFor(pkg);
-                    return ListTile(
-                      leading: AppIcon(packageName: pkg, label: name),
-                      title: Text(name),
-                      subtitle: Text(pkg, maxLines: 1),
-                      trailing: Text(
-                        '$count',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        launchApp(context, pkg);
-                      },
-                    );
-                  },
+    builder: (ctx) => ListenableBuilder(
+      listenable: badges,
+      builder: (ctx, _) {
+        final entries =
+            (badges.capture
+                  ? badges.counts.entries.toList()
+                  : <MapEntry<String, int>>[])
+              ..sort((a, b) {
+                final byCount = b.value.compareTo(a.value);
+                return byCount != 0 ? byCount : a.key.compareTo(b.key);
+              });
+        return SafeArea(
+          child: DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.6,
+            builder: (ctx, controller) => Column(
+              children: [
+                _sheetHeader(
+                  ctx,
+                  ctx.strings.t('未读通知'),
+                  ctx.strings.t('{apps} 个应用共 {total} 条未读', {
+                    'apps': badges.appCount,
+                    'total': badges.total,
+                  }),
                 ),
-              ),
-          ],
-        ),
-      ),
+                if (entries.isEmpty)
+                  Expanded(
+                    child: Center(child: Text(ctx.strings.t('没有未读通知'))),
+                  )
+                else
+                  Expanded(
+                    child: ListView.builder(
+                      controller: controller,
+                      itemCount: entries.length,
+                      itemBuilder: (context, i) {
+                        final pkg = entries[i].key;
+                        final count = entries[i].value;
+                        final name = state.displayNameFor(pkg);
+                        return ListTile(
+                          leading: AppIcon(packageName: pkg, label: name),
+                          title: Text(name),
+                          subtitle: Text(pkg, maxLines: 1),
+                          trailing: Text(
+                            '$count',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            launchApp(context, pkg);
+                          },
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     ),
   );
 }

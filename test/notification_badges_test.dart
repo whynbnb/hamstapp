@@ -12,6 +12,7 @@ import 'package:hamstapp/services/notification_badges.dart';
 import 'package:hamstapp/services/storage.dart';
 import 'package:hamstapp/state/app_state.dart';
 import 'package:hamstapp/widgets/app_icon.dart';
+import 'package:hamstapp/widgets/info_tile_sheets.dart';
 
 /// A valid 1x1 transparent PNG, so `Image.memory` can actually decode it.
 final Uint8List _png = Uint8List.fromList(const <int>[
@@ -452,6 +453,68 @@ void main() {
       expect(find.text('3'), findsOneWidget);
       expect(find.text('6'), findsNothing);
       expect(find.text('9'), findsNothing);
+    });
+
+    testWidgets('the unread sheet updates while it stays open', (tester) async {
+      _resetBadges();
+      addTearDown(_resetBadges);
+      const channel = MethodChannel('hamstapp/apps');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'getAppIcon') return _png;
+        return null;
+      });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+
+      final state = AppState(_MemStorage())
+        ..initialized = true
+        ..apps = [_ai('com.a', 'A'), _ai('com.b', 'B')];
+      NotificationBadges.instance
+        ..setCapture(true)
+        ..setCounts({'com.a': 3});
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: state,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showUnreadSheet(context, state),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 个应用共 3 条未读'), findsOneWidget);
+      expect(find.text('A'), findsOneWidget);
+      expect(find.text('B'), findsNothing);
+
+      // A new notification for another app arrives while the sheet is open.
+      NotificationBadges.instance.setCounts({'com.a': 4, 'com.b': 2});
+      await tester.pumpAndSettle();
+      expect(find.text('2 个应用共 6 条未读'), findsOneWidget);
+      expect(find.text('4'), findsWidgets);
+      expect(find.text('2'), findsWidgets);
+      expect(find.text('B'), findsOneWidget);
+      expect(find.text('1 个应用共 3 条未读'), findsNothing);
+
+      // Turning capture off hides everything live as well.
+      NotificationBadges.instance.setCapture(false);
+      await tester.pumpAndSettle();
+      expect(find.text('0 个应用共 0 条未读'), findsOneWidget);
+      expect(find.text('没有未读通知'), findsOneWidget);
+      expect(find.text('B'), findsNothing);
+
+      // The fetched icons schedule a batched cache save; flush it in-test.
+      await IconCache.instance.flush();
     });
 
     testWidgets('no badge for a package without notifications', (tester) async {
