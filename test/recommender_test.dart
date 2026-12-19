@@ -84,7 +84,10 @@ void main() {
       final names = recs.map((r) => r.packageName).toList();
       expect(names.first, 'com.a');
       expect(names, contains('com.b'));
-      expect(names, isNot(contains('com.c')));
+      // com.c has no habit at 08:00, but fills the remaining slots from its
+      // own afternoon time slot after the current-slot habits.
+      expect(names, contains('com.c'));
+      expect(names.indexOf('com.b'), lessThan(names.indexOf('com.c')));
 
       final a = recs.firstWhere((r) => r.packageName == 'com.a');
       final b = recs.firstWhere((r) => r.packageName == 'com.b');
@@ -93,14 +96,124 @@ void main() {
       expect(a.typicalMinute, inInclusiveRange(7 * 60 + 50, 8 * 60 + 10));
     });
 
-    test('ignores apps without enough history', () {
+    test('single launches are kept as last-resort fillers', () {
       final events = <LaunchEvent>[];
       _add(events, 'com.once', <DateTime>[DateTime(2026, 1, 14)], 8, 0);
       final recs = Recommender.recommend(
         events,
         nowMillis: now8.millisecondsSinceEpoch,
+        limit: 8,
       );
-      expect(recs, isEmpty);
+      expect(recs.map((r) => r.packageName), ['com.once']);
+    });
+
+    test('fills gaps with habits from other time slots', () {
+      final events = <LaunchEvent>[];
+      _add(events, 'com.primary', days, 8, 0);
+      _add(events, 'com.evening', days, 20, 30);
+      _add(events, 'com.once', <DateTime>[DateTime(2026, 1, 14)], 12, 0);
+
+      final recs = Recommender.recommend(
+        events,
+        nowMillis: now8.millisecondsSinceEpoch,
+        limit: 8,
+      );
+      expect(recs.map((r) => r.packageName), [
+        'com.primary',
+        'com.evening',
+        'com.once',
+      ]);
+      final evening = recs[1];
+      expect(evening.typicalMinute, inInclusiveRange(20 * 60 + 20, 20 * 60 + 40));
+    });
+
+    test('repeated habits from other slots rank above single launches', () {
+      final events = <LaunchEvent>[
+        _ev('com.once', DateTime(2026, 1, 15, 8, 0)),
+        _ev('com.habit', DateTime(2026, 1, 13, 20, 0)),
+        _ev('com.habit', DateTime(2026, 1, 14, 20, 0)),
+      ];
+      final recs = Recommender.recommend(
+        events,
+        nowMillis: now8.millisecondsSinceEpoch,
+        limit: 8,
+      );
+      expect(recs.map((r) => r.packageName), ['com.habit', 'com.once']);
+    });
+
+    test('workdays share a model but a standout weekday is featured', () {
+      final events = <LaunchEvent>[];
+      // Shared workday routine: every workday last week at 08:00.
+      _add(events, 'com.shared', <DateTime>[
+        DateTime(2026, 1, 12),
+        DateTime(2026, 1, 13),
+        DateTime(2026, 1, 14),
+        DateTime(2026, 1, 15),
+        DateTime(2026, 1, 16),
+      ], 8, 0);
+      // Only Mondays: a standout for Monday 08:00.
+      _add(events, 'com.monday', <DateTime>[
+        DateTime(2026, 1, 5),
+        DateTime(2026, 1, 12),
+      ], 8, 0);
+
+      // 2026-01-19 is a Monday.
+      final monday = DateTime(2026, 1, 19, 8, 0);
+      final monRecs = Recommender.recommend(
+        events,
+        nowMillis: monday.millisecondsSinceEpoch,
+      );
+      expect(monRecs.first.packageName, 'com.monday');
+      expect(monRecs.first.dayFocus, isTrue);
+      final sharedMon = monRecs.firstWhere((r) => r.packageName == 'com.shared');
+      expect(sharedMon.dayFocus, isFalse);
+
+      // Tuesday shares the same workday model; the Monday item is no longer
+      // featured and the everyday routine leads.
+      final tuesday = DateTime(2026, 1, 20, 8, 0);
+      final tueRecs = Recommender.recommend(
+        events,
+        nowMillis: tuesday.millisecondsSinceEpoch,
+      );
+      expect(tueRecs.first.packageName, 'com.shared');
+      expect(tueRecs.first.dayFocus, isFalse);
+      expect(
+        tueRecs.firstWhere((r) => r.packageName == 'com.monday').dayFocus,
+        isFalse,
+      );
+    });
+
+    test('a standout weekend day is featured too', () {
+      final events = <LaunchEvent>[];
+      // Both weekend days: shared weekend routine.
+      _add(events, 'com.weekend', <DateTime>[
+        DateTime(2026, 1, 3),
+        DateTime(2026, 1, 4),
+        DateTime(2026, 1, 10),
+        DateTime(2026, 1, 11),
+      ], 10, 0);
+      // Saturdays only, 2026-01-17 is a Saturday.
+      _add(events, 'com.saturday', <DateTime>[
+        DateTime(2026, 1, 3),
+        DateTime(2026, 1, 10),
+      ], 10, 0);
+
+      final sat = Recommender.recommend(
+        events,
+        nowMillis: DateTime(2026, 1, 17, 10, 0).millisecondsSinceEpoch,
+      );
+      expect(sat.first.packageName, 'com.saturday');
+      expect(sat.first.dayFocus, isTrue);
+
+      final sun = Recommender.recommend(
+        events,
+        nowMillis: DateTime(2026, 1, 18, 10, 0).millisecondsSinceEpoch,
+      );
+      expect(sun.first.packageName, 'com.weekend');
+      expect(
+        sun.firstWhere((r) => r.packageName == 'com.saturday').dayFocus,
+        isFalse,
+      );
     });
 
     test('same-day repeated launches can already be recommended', () {
