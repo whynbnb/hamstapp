@@ -292,9 +292,15 @@ object NotificationStore {
                 val marks = LinkedHashMap<String, Mark>()
                 obj.keys().forEach { k ->
                     val (at, declared, posts) = readMark(obj, k)
-                    if (at > 0 && now - at <= MAX_AGE_MS) {
-                        marks[k] = Mark(at, declared, posts)
-                    }
+                    if (at <= 0 || now - at > MAX_AGE_MS) return@forEach
+                    // Older builds prefixed real notifications with their
+                    // group (`#g:<group>|<key>`); grouping can change, so the
+                    // mark now lives under the stable system key alone.
+                    val key = migrateLegacyKey(pkg, k)
+                    if (key == "#s:") return@forEach
+                    val mark = Mark(at, declared, posts)
+                    val existing = marks[key]
+                    if (existing == null || mark.at > existing.at) marks[key] = mark
                 }
                 if (marks.isEmpty()) return@forEach
                 unread[pkg] = if (marks.size > MAX_PER_PACKAGE) {
@@ -336,6 +342,19 @@ object NotificationStore {
                 }
             }
         }
+    }
+
+    /** Strips the old `#g:<groupKey>|` prefix from a stored notification key. */
+    private fun migrateLegacyKey(pkg: String, key: String): String {
+        if (!key.startsWith("#g:")) return key
+        val marker = "|$pkg|"
+        val first = key.indexOf(marker)
+        if (first < 0) return key
+        val second = key.indexOf(marker, first + marker.length)
+        if (second < 0) return key
+        val start = key.lastIndexOf('|', second - 1) + 1
+        if (start <= 0 || start >= key.length) return key
+        return key.substring(start)
     }
 
     /** Reads one mark, tolerating the older `key -> timestamp` format. */

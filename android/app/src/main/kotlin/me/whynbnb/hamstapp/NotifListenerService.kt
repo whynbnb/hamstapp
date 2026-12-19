@@ -160,15 +160,17 @@ class NotifListenerService : NotificationListenerService() {
     }
 
     /**
-     * Store key for one notification: summaries get one key per group, real
-     * notifications keep their unique key but carry their group so the summary
-     * can be matched to its children.
+     * Store key for one notification: summaries get one key per group (or
+     * their unique key when the system omitted the group), real notifications
+     * use their stable system key only. Grouping can change on an update of
+     * the same notification, and including the group there would leave the old
+     * mark behind and add a second one.
      */
     private fun storeKey(sbn: StatusBarNotification): String =
         if (isGroupSummary(sbn)) {
-            "#s:${sbn.groupKey ?: ""}"
+            "#s:${sbn.groupKey ?: sbn.key}"
         } else {
-            "#g:${sbn.groupKey ?: ""}|${sbn.key}"
+            sbn.key
         }
 
     /** The count this notification declares for itself (0 when it declares none). */
