@@ -15,7 +15,7 @@
   <a href="https://dart.dev"><img alt="Dart" src="https://img.shields.io/badge/Dart-3-0175C2?logo=dart&logoColor=white"></a>
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-24-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.1-orange">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2-orange">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
 </p>
 
@@ -131,6 +131,10 @@ See [Install, build & development](docs/en/development.md) for options and the t
 
 See the full [changelog](docs/en/changelog.md).
 
+- **1.2** — unified app tap & hold setting, manual unread notification clearing, recommendation
+  overhaul (gap filling, shared workday/weekend models, standout weekdays), startup and memory
+  optimisations, home-screen widgets, tile gestures, hidden apps and custom icons, web-app
+  improvements, atomic settings saves and full bilingual docs.
 - **1.1** — permission audit, per-app cards, storage manager, 30 info tiles, web-app entries,
   launcher shortcuts, date/time settings.
 - **1.0** — first release.

@@ -15,7 +15,7 @@
   <a href="https://dart.dev"><img alt="Dart" src="https://img.shields.io/badge/Dart-3-0175C2?logo=dart&logoColor=white"></a>
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-24-blue">
-  <img alt="version" src="https://img.shields.io/badge/version-1.1-orange">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2-orange">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
 </p>
 
@@ -118,6 +118,9 @@ bash scripts/release.sh      # 精简、混淆的 arm64-v8a 发布 APK -> dist/
 
 完整内容见[更新记录](docs/zh-CN/changelog.md)。
 
+- **1.2** —— 统一应用点击方式、未读通知手动清除、推荐算法整体优化（补位、工作日 / 周末共享模型、
+  特定星期几突出项）、启动与内存优化、桌面小组件、磁贴手势、隐藏应用与自定义图标、网页应用改进、
+  设置原子保存以及完整双语文档。
 - **1.1** —— 权限体检、应用详情三卡片、存储管理、30 种信息磁贴、网页入口、长按快捷方式、日期时间设置。
 - **1.0** —— 首个版本。
 
