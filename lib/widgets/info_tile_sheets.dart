@@ -242,6 +242,15 @@ void showUnreadSheet(BuildContext context, AppState state) {
                     'apps': badges.appCount,
                     'total': badges.total,
                   }),
+                  trailing: entries.isEmpty
+                      ? null
+                      : TextButton(
+                          onPressed: () async {
+                            await NativeApps.clearAllNotificationMarks();
+                            await state.refreshNotificationCounts();
+                          },
+                          child: Text(ctx.strings.t('全部清除')),
+                        ),
                 ),
                 if (entries.isEmpty)
                   Expanded(
@@ -266,11 +275,26 @@ void showUnreadSheet(BuildContext context, AppState state) {
                           leading: AppIcon(packageName: pkg, label: name),
                           title: Text(name),
                           subtitle: Text(pkg, maxLines: 1),
-                          trailing: Text(
-                            '$count',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                            ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '$count',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              IconButton(
+                                tooltip: ctx.strings.t('清除该应用的未读'),
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.done_all, size: 20),
+                                onPressed: () async {
+                                  await NativeApps.clearNotificationMark(pkg);
+                                  await state.refreshNotificationCounts();
+                                },
+                              ),
+                            ],
                           ),
                           onTap: g.onTap,
                           onLongPress: g.onLongPress,
@@ -1128,28 +1152,38 @@ Future<void> showFolderPicker({
 
 // ------------------------------------------------------------------- shared
 
-Widget _sheetHeader(BuildContext context, String title, String subtitle) {
+Widget _sheetHeader(
+  BuildContext context,
+  String title,
+  String subtitle, {
+  Widget? trailing,
+}) {
   return Padding(
     padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            style: TextStyle(
-              fontSize: 12,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
+        ),
+        ?trailing,
+      ],
     ),
   );
 }

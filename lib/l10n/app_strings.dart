@@ -1042,6 +1042,8 @@ const Map<String, String> _en = <String, String>{
       '{apps} app(s) with {total} unread; swiping notifications away does not '
       'clear them',
   '已清除全部通知角标': 'All notification badges cleared',
+  '全部清除': 'Clear all',
+  '清除该应用的未读': 'Clear this app\'s unread',
   '已停用': 'Disabled',
   '无法启动「{app}」：它没有可启动的入口':
       'Cannot start "{app}": it has no startable entry',

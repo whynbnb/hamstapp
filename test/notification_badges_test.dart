@@ -517,6 +517,92 @@ void main() {
       await IconCache.instance.flush();
     });
 
+    testWidgets('the unread sheet can manually clear an app with no entry', (
+      tester,
+    ) async {
+      _resetBadges();
+      addTearDown(_resetBadges);
+      const channel = MethodChannel('hamstapp/apps');
+      final counts = <String, int>{'com.a': 3, 'com.ghost': 2};
+      final cleared = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'getAppIcon':
+            return _png;
+          case 'getNotificationCounts':
+            return Map<String, int>.from(counts);
+          case 'clearNotificationMark':
+            final pkg =
+                ((call.arguments as Map?)?.cast<dynamic, dynamic>()['packageName']
+                    as String?) ??
+                '';
+            cleared.add(pkg);
+            counts.remove(pkg);
+            NotificationBadges.instance.setCounts(
+              Map<String, int>.from(counts),
+            );
+            return true;
+          case 'clearAllNotificationMarks':
+            cleared.add('*');
+            counts.clear();
+            NotificationBadges.instance.setCounts(const {});
+            return true;
+          case 'setNotificationCapture':
+            return true;
+        }
+        return null;
+      });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+
+      final state = AppState(_MemStorage())
+        ..initialized = true
+        ..apps = [_ai('com.a', 'A')]
+        ..settings['notification_capture'] = true;
+      NotificationBadges.instance
+        ..setCapture(true)
+        ..setCounts(Map<String, int>.from(counts));
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: state,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showUnreadSheet(context, state),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 个应用共 5 条未读'), findsOneWidget);
+      expect(find.byIcon(Icons.done_all), findsNWidgets(2));
+
+      // The second row is the package without an installed app entry.
+      await tester.tap(find.byIcon(Icons.done_all).at(1));
+      await tester.pumpAndSettle();
+      expect(cleared, ['com.ghost']);
+      expect(find.text('1 个应用共 3 条未读'), findsOneWidget);
+      expect(find.text('com.ghost'), findsNothing);
+      expect(find.byIcon(Icons.done_all), findsOneWidget);
+
+      await tester.tap(find.text('全部清除'));
+      await tester.pumpAndSettle();
+      expect(cleared, ['com.ghost', '*']);
+      expect(find.text('0 个应用共 0 条未读'), findsOneWidget);
+      expect(find.text('没有未读通知'), findsOneWidget);
+
+      await IconCache.instance.flush();
+    });
+
     testWidgets('no badge for a package without notifications', (tester) async {
       _resetBadges();
       addTearDown(_resetBadges);
