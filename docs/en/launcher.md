@@ -57,6 +57,8 @@ remove it instead of disappearing silently.
 - **Global search** — one search button in the header covers apps (including web entries),
   categories, backup lists, snapshots and a handful of screens otherwise buried in Settings.
 - **Categories** — group apps with an emoji and a colour; reorder by hand or by name / count.
+  The Categories tab also automatically shows an **Author's apps** (🧑‍💻) category when more
+  than 2 installed packages start with `me.whynbnb.*`; turn it off in Settings → Interaction.
   A category shows its apps in a grid or list (remembered), and can be sorted by name / install
   time / update time / size in either direction.
 - **Favorites** — a quick grid/list of the apps you starred, with the same sorting options plus a

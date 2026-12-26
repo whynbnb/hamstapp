@@ -1,5 +1,15 @@
 import '../l10n/app_strings.dart';
 
+/// Reserved id for the automatic category that collects the author's own apps.
+const String kAuthorCategoryId = '__author__';
+
+/// Package prefix that identifies the author's own apps.
+const String kAuthorPackagePrefix = 'me.whynbnb.';
+
+/// The automatic category only shows when there are more than this many
+/// matching apps installed.
+const int kAuthorCategoryMinApps = 3;
+
 class AppCategory {
   final String id;
   String name;

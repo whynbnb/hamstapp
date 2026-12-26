@@ -175,6 +175,12 @@ const Map<String, String> _en = <String, String>{
   '启动': 'Launch',
   '应用': 'Apps',
   '分类': 'Categories',
+  '作者的软件': "Author's apps",
+  '显示「作者的软件」分类': 'Show the "Author\'s apps" category',
+  '分类页自动汇总 me.whynbnb.* 应用；超过 2 个时显示':
+      'Automatically group me.whynbnb.* apps in Categories; shown when there are more than 2',
+  '没有找到包名以 me.whynbnb. 开头的应用':
+      'No apps with package names starting with me.whynbnb.',
   '收藏': 'Favorites',
   '最近': 'Recent',
   '快照': 'Snapshots',

@@ -27,7 +27,8 @@ class CategoriesTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (state.categories.isEmpty) {
+    final cats = state.categoryTabCategories;
+    if (cats.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -38,7 +39,7 @@ class CategoriesTab extends StatelessWidget {
         ),
       );
     }
-    final cats = state.sortedCategories;
+    bool isBuiltIn(AppCategory c) => c.id == kAuthorCategoryId;
     final manual = state.categorySort == CategorySort.manual;
     final view = state.categoryListView;
     final hint = Theme.of(context).colorScheme.onSurfaceVariant;
@@ -68,22 +69,24 @@ class CategoriesTab extends StatelessWidget {
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
         subtitle: Text(context.strings.t('{n} 个应用', {'n': count})),
-        trailing: PopupMenuButton<String>(
-          onSelected: (v) {
-            if (v == 'edit') edit(c);
-            if (v == 'delete') remove(c);
-          },
-          itemBuilder: (_) => [
-            PopupMenuItem(
-              value: 'edit',
-              child: Text(context.strings.t('编辑')),
-            ),
-            PopupMenuItem(
-              value: 'delete',
-              child: Text(context.strings.t('删除')),
-            ),
-          ],
-        ),
+        trailing: isBuiltIn(c)
+            ? null
+            : PopupMenuButton<String>(
+                onSelected: (v) {
+                  if (v == 'edit') edit(c);
+                  if (v == 'delete') remove(c);
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: Text(context.strings.t('编辑')),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Text(context.strings.t('删除')),
+                  ),
+                ],
+              ),
         onTap: () => open(c),
       );
     }
@@ -110,25 +113,26 @@ class CategoriesTab extends StatelessWidget {
                       child: Text(c.emoji, style: const TextStyle(fontSize: 15)),
                     ),
                     const Spacer(),
-                    PopupMenuButton<String>(
-                      tooltip: context.strings.t('更多'),
-                      iconSize: 18,
-                      padding: EdgeInsets.zero,
-                      onSelected: (v) {
-                        if (v == 'edit') edit(c);
-                        if (v == 'delete') remove(c);
-                      },
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: 'edit',
-                          child: Text(context.strings.t('编辑')),
-                        ),
-                        PopupMenuItem(
-                          value: 'delete',
-                          child: Text(context.strings.t('删除')),
-                        ),
-                      ],
-                    ),
+                    if (!isBuiltIn(c))
+                      PopupMenuButton<String>(
+                        tooltip: context.strings.t('更多'),
+                        iconSize: 18,
+                        padding: EdgeInsets.zero,
+                        onSelected: (v) {
+                          if (v == 'edit') edit(c);
+                          if (v == 'delete') remove(c);
+                        },
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'edit',
+                            child: Text(context.strings.t('编辑')),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(context.strings.t('删除')),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
                 const Spacer(),
@@ -173,10 +177,20 @@ class CategoriesTab extends StatelessWidget {
             (AppViewMode.list, true) =>
               // Manual mode: drag a row by its handle to persist the order.
               ReorderableListView.builder(
+                buildDefaultDragHandles: false,
                 padding: const EdgeInsets.only(bottom: 24),
                 itemCount: cats.length,
                 onReorderItem: state.moveCategory,
-                itemBuilder: (context, i) => tile(context, cats[i]),
+                itemBuilder: (context, i) {
+                  final c = cats[i];
+                  final row = tile(context, c);
+                  if (isBuiltIn(c)) return row;
+                  return ReorderableDelayedDragStartListener(
+                    key: ValueKey('drag-${c.id}'),
+                    index: i,
+                    child: row,
+                  );
+                },
               ),
             (AppViewMode.list, false) => ListView.builder(
               padding: const EdgeInsets.only(bottom: 24),
@@ -189,6 +203,7 @@ class CategoriesTab extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
               gridDelegate: cardGrid,
               feedbackSize: const Size(160, 128),
+              canDrag: (i) => !isBuiltIn(cats[i]),
               itemBuilder: (context, i) => card(context, cats[i]),
             ),
             (AppViewMode.grid, false) => GridView.builder(
@@ -317,10 +332,9 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
     final category = widget.category;
+    final isBuiltIn = category.id == kAuthorCategoryId;
     final apps = s.sortApps(
-      s.apps.where(
-        (a) => s.metaFor(a.packageName).categoryIds.contains(category.id),
-      ),
+      s.appsInCategory(category.id),
       s.categoryAppsSort(category.id),
       s.categoryAppsSortAscending(category.id),
     );
@@ -366,11 +380,12 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
               icon: const Icon(Icons.checklist),
               onPressed: () => setState(() => _selecting = true),
             ),
-          IconButton(
-            tooltip: context.strings.t('添加应用到该分类'),
-            icon: const Icon(Icons.add),
-            onPressed: () => showCategoryPicker(context, s, category),
-          ),
+          if (!isBuiltIn)
+            IconButton(
+              tooltip: context.strings.t('添加应用到该分类'),
+              icon: const Icon(Icons.add),
+              onPressed: () => showCategoryPicker(context, s, category),
+            ),
         ],
       ),
       bottomNavigationBar: selecting ? SafeArea(
@@ -386,7 +401,11 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
               child: Padding(
                 padding: const EdgeInsets.all(32),
                 child: Text(
-                  context.strings.t('该分类下还没有应用\n点击右上角 ➕ 添加'),
+                  context.strings.t(
+                    isBuiltIn
+                        ? '没有找到包名以 me.whynbnb. 开头的应用'
+                        : '该分类下还没有应用\n点击右上角 ➕ 添加',
+                  ),
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.grey.shade600),
                 ),
@@ -471,7 +490,7 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
                         onSelected: (v) {
                           if (v == 'detail') {
                              openDetails(app);
-                          } else if (v == 'remove') {
+                          } else if (v == 'remove' && !isBuiltIn) {
                             final ids = List<String>.from(
                               s.metaFor(app.packageName).categoryIds,
                             )..remove(category.id);
@@ -483,10 +502,11 @@ class _CategoryAppsScreenState extends State<CategoryAppsScreen> {
                             value: 'detail',
                             child: Text(context.strings.t('应用详情')),
                           ),
-                          PopupMenuItem(
-                            value: 'remove',
-                            child: Text(context.strings.t('移出分类')),
-                          ),
+                          if (!isBuiltIn)
+                            PopupMenuItem(
+                              value: 'remove',
+                              child: Text(context.strings.t('移出分类')),
+                            ),
                         ],
                       ),
                     ],

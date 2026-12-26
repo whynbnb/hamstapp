@@ -72,9 +72,13 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     final apps = q.isEmpty
         ? const <AppInfo>[]
         : AppSearch.rank(state.apps, q, limit: 10);
+    final allCategories = <AppCategory>[
+      ...state.categories,
+      if (state.authorCategoryVisible) state.authorCategory,
+    ];
     final categories = q.isEmpty
         ? <AppCategory>[]
-        : state.categories
+        : allCategories
               .where((c) => c.name.toLowerCase().contains(q))
               .take(5)
               .toList();
@@ -193,14 +197,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
               title: Text(category.name),
               subtitle: Text(
                 s.t('{n} 个应用', {
-                  'n': state.apps
-                      .where(
-                        (a) => state
-                            .metaFor(a.packageName)
-                            .categoryIds
-                            .contains(category.id),
-                      )
-                      .length,
+                  'n': state.categoryAppCount(category.id),
                 }),
               ),
               trailing: const Icon(Icons.chevron_right),
@@ -210,14 +207,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                 // The sheet only wants a colour; a folder tile is the closest
                 // existing "list of apps" presentation.
                 _folderKind,
-                apps: state.apps
-                    .where(
-                      (a) => state
-                          .metaFor(a.packageName)
-                          .categoryIds
-                          .contains(category.id),
-                    )
-                    .toList(),
+                apps: state.appsInCategory(category.id),
               ),
             ),
           if (lists.isNotEmpty) _header(s.t('备份列表')),

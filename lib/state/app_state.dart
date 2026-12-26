@@ -1528,6 +1528,9 @@ class AppState extends ChangeNotifier {
 
   /// The category with [id], or null when it was deleted.
   AppCategory? categoryById(String id) {
+    if (id == kAuthorCategoryId) {
+      return authorCategoryVisible ? authorCategory : null;
+    }
     for (final c in categories) {
       if (c.id == id) return c;
     }
@@ -1592,9 +1595,59 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  /// Whether the automatic "Author's apps" category is enabled. On by default.
+  bool get showAuthorCategory =>
+      settings['show_author_category'] as bool? ?? true;
+
+  Future<void> setShowAuthorCategory(bool value) async {
+    if (showAuthorCategory == value) return;
+    settings['show_author_category'] = value;
+    await _persistSettings();
+    notifyListeners();
+  }
+
+  /// Installed apps whose package starts with [kAuthorPackagePrefix].
+  List<AppInfo> get authorCategoryApps => apps
+      .where((a) => a.packageName.startsWith(kAuthorPackagePrefix))
+      .toList();
+
+  /// The automatic category shows only while enabled and more than two of the
+  /// author's own apps are installed.
+  bool get authorCategoryVisible =>
+      showAuthorCategory &&
+      authorCategoryApps.length >= kAuthorCategoryMinApps;
+
+  /// The localized automatic "Author's apps" category.
+  AppCategory get authorCategory => AppCategory(
+    id: kAuthorCategoryId,
+    name: AppStrings.current.t('作者的软件'),
+    colorValue: 0xFFF0A030,
+    emoji: '🧑‍💻',
+  );
+
+  /// Categories shown in the 分类 tab: the user's own categories plus the
+  /// automatic author category when it is visible.
+  List<AppCategory> get categoryTabCategories {
+    final list = List<AppCategory>.from(categories);
+    if (authorCategoryVisible) list.add(authorCategory);
+    return _sortCategoryList(list);
+  }
+
+  /// Apps belonging to category [id], including the automatic category.
+  List<AppInfo> appsInCategory(String id) {
+    if (id == kAuthorCategoryId) return authorCategoryApps;
+    return apps
+        .where((a) => metaFor(a.packageName).categoryIds.contains(id))
+        .toList();
+  }
+
   /// How many installed apps belong to category [id].
-  int categoryAppCount(String id) =>
-      apps.where((a) => metaFor(a.packageName).categoryIds.contains(id)).length;
+  int categoryAppCount(String id) {
+    if (id == kAuthorCategoryId) return authorCategoryApps.length;
+    return apps
+        .where((a) => metaFor(a.packageName).categoryIds.contains(id))
+        .length;
+  }
 
   /// Ordering of one category's app list — on its screen and on the collection
   /// widget. Stored with the other settings, so it survives restarts/imports.
@@ -1740,8 +1793,10 @@ class AppState extends ChangeNotifier {
 
   /// Categories ordered according to [categorySort] (the stored order is never
   /// mutated by sorting).
-  List<AppCategory> get sortedCategories {
-    final list = List<AppCategory>.from(categories);
+  List<AppCategory> get sortedCategories => _sortCategoryList(categories);
+
+  List<AppCategory> _sortCategoryList(List<AppCategory> source) {
+    final list = List<AppCategory>.from(source);
     switch (categorySort) {
       case CategorySort.manual:
         break;

@@ -346,6 +346,15 @@ class SettingsScreen extends StatelessWidget {
               ],
             ),
           ),
+          SwitchListTile(
+            secondary: const Icon(Icons.category_outlined),
+            title: Text(context.strings.t('显示「作者的软件」分类')),
+            subtitle: Text(
+              context.strings.t('分类页自动汇总 me.whynbnb.* 应用；超过 2 个时显示'),
+            ),
+            value: state.showAuthorCategory,
+            onChanged: state.setShowAuthorCategory,
+          ),
           const Divider(height: 1),
           _SectionHeader(context.strings.t('磁贴')),
           ListTile(

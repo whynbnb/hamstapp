@@ -20,6 +20,7 @@ class ReorderableGrid extends StatefulWidget {
       childAspectRatio: 0.82,
     ),
     this.feedbackSize = const Size(96, 112),
+    this.canDrag,
   });
 
   final int itemCount;
@@ -30,6 +31,9 @@ class ReorderableGrid extends StatefulWidget {
 
   /// Size of the widget that follows the finger.
   final Size feedbackSize;
+
+  /// Optional predicate for fixing cells (e.g. built-in categories) in place.
+  final bool Function(int index)? canDrag;
 
   @override
   State<ReorderableGrid> createState() => _ReorderableGridState();
@@ -47,6 +51,7 @@ class _ReorderableGridState extends State<ReorderableGrid> {
       itemCount: widget.itemCount,
       itemBuilder: (context, i) {
         final cell = widget.itemBuilder(context, i);
+        if (widget.canDrag != null && !widget.canDrag!(i)) return cell;
         return DragTarget<int>(
           onWillAcceptWithDetails: (details) {
             if (details.data == i) return false;

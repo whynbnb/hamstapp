@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Launcher & interaction
+
+- The Categories tab automatically shows an **Author's apps** category when more than 2 installed
+  packages start with `me.whynbnb.*`; it can be turned off in Settings → Interaction and is on by
+  default.
+
 ## 1.2
 
 ### Launcher & interaction
